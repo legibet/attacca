@@ -1,0 +1,7 @@
+ref/
+testdata/local/
+build/
+.mygo/
+mygo_windows_*.syso
+.DS_Store
+.claude/worktrees/

@@ -1,0 +1,14 @@
+Attacca includes or links against the following third-party software and assets:
+
+- MyGo (github.com/egoist/mygo) — MIT License
+- purego (github.com/ebitengine/purego) — Apache License 2.0
+- go-aac (github.com/tphakala/go-aac) — GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later)
+- go-mp3 (github.com/tphakala/go-mp3) — MIT License
+- simd (github.com/tphakala/simd) — MIT License
+- oggvorbis (github.com/jfreymuth/oggvorbis) — MIT License
+- golang.org/x/image, golang.org/x/text — BSD-3-Clause License
+- Phosphor Icons (internal/app/icons/) — MIT License (full text in internal/app/icons/LICENSE)
+
+Full dependency versions are pinned in go.mod. Because Attacca is distributed
+with complete source code, anyone may modify or rebuild it against a different
+version of go-aac in accordance with LGPL-2.1.

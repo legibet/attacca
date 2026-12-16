@@ -1,0 +1,76 @@
+Fixtures for the decoder tests, made with flac 1.5.0, ffmpeg 9.1 and macOS
+afconvert. The source is a pair of 8 kHz tones, written by ffmpeg as
+
+  aevalsrc=exprs='0.45*sin(2*PI*(110+300*t)*t)|0.45*sin(2*PI*(110+300*t)*t+0.3)':s=8000
+
+stereo16.flac   0.5 s of the source at 16 bits: flac -8 -b 128 -S 3x
+                --picture="3|image/png|cover|16x16x24|<1024 random bytes>"
+                --no-padding. A SEEKTABLE of 3 points, a PICTURE before the
+                frames, every stereo decorrelation, fixed and LPC subframes.
+stereo24.flac   0.25 s of the source at 24 bits: flac -8 -b 128 -S- --no-padding.
+tiny.flac       the first 100 frames of the left channel: one short frame.
+variable.flac   0.5 s of the left channel at 16 bits, of variable block size:
+                four parts encoded by flac -8 with block sizes 192, 576, 100
+                and 1152, their frames joined into one stream that numbers
+                samples (headers rewritten, CRCs recomputed, STREAMINFO with
+                the MD5 of the whole). flac -t and ffmpeg decode it to the
+                source.
+
+The WAV and AIFF files hold the first 400 frames of stereo24.flac's source
+(ref24.wav, written by ffmpeg as pcm_s24le), converted by ffmpeg with
+-c:a pcm_u8 (u8.wav), pcm_s16le (s16.wav), pcm_s24le (s24ext.wav, which
+ffmpeg writes as WAVE_FORMAT_EXTENSIBLE), pcm_s32le (s32.wav), pcm_f32le
+(f32.wav), pcm_s16le -rf64 always (rf64.wav), pcm_s8 (s8.aiff), pcm_s16be
+(s16.aiff), pcm_s16le -f aiff (sowt.aifc, AIFF-C 'sowt') and pcm_f32be
+-f aiff (fl32.aifc, AIFF-C 'fl32'); all with
+-map_metadata -1 -fflags +bitexact. s24.aiff is afconvert -f AIFF -d BEI24,
+which adds CHAN and FLLR chunks. s24.wav is the same samples written by hand
+as plain PCM (format tag 1, 24 bits, block align 6) with an odd-sized LIST
+chunk before the data.
+
+The ALAC and lossy files are made from a second source, sourceSample in
+decode_test.go: a sweep from 150 Hz to 0.4 of the rate over 0.5 s at 0.35,
+plus white noise at 0.15 from a hash of the sample's index, channel 1 a
+phase of 1.3 ahead. A small Go program wrote it as PCM WAV (format tag 1),
+each sample round(gain * sourceSample * 2^(bits-1)), as "gen RATE CHANNELS
+FRAMES BITS [GAIN]" below, gain 1 unless given. The tools were ffmpeg 9.1
+(native ALAC and AAC encoders, all with -map_metadata -1 -fflags +bitexact
+-flags +bitexact), macOS 27.2 afconvert, LAME 4.1, and libvorbis 1.3.7
+through a small C program that encodes with vorbis_encode_init_vbr(quality)
+and writes pages with ogg_stream_pageout_fill(fill).
+
+alac16.m4a      gen 8000 2 1000 16; ffmpeg -c:a alac. One packet, the movie
+                header after the media data, an edit list.
+alacraw.m4a     the same WAV; ffmpeg -c:a alac -compression_level 0: escape
+                (verbatim) frames.
+alac24.m4a      gen 8000 2 4633 24 0.0625; afconvert -f m4af -d alac. Two
+                packets, shifted-out low bytes, iTunSMPB with no priming, the
+                movie header first.
+alacmono.m4a    gen 8000 1 1000 24; ffmpeg -c:a alac.
+aac.m4a         gen 16000 2 4817 16; ffmpeg -c:a aac -b:a 32k -aac_pns 0.
+                An edit list skips the priming of 1024 frames and ends at
+                4817; the movie header is after the media data. PNS is off:
+                the decoder fills noise bands from a generator that runs
+                through the whole stream, so after a seek they would hold
+                other noise, and the seek tests compare samples exactly.
+aacmono.m4a     gen 16000 1 4817 16; afconvert -f m4af -d aac@16000 -b 24000.
+                No edit list: iTunSMPB states priming 2112 and padding 239.
+                The encoder chose no noise band (go-aac's decoder, counting
+                them, found none), which the seek test relies on.
+heaac.m4a       gen 32000 2 3200 16; afconvert -f m4af -d aach@32000 -b 32000.
+                HE-AAC, signalled by a sync extension in the ASC.
+vbr.mp3         gen 32000 2 9637 16; lame --quiet -V 6. MPEG-1, a Xing frame
+                with a LAME tag stating delay 576 and padding 1307.
+mono.mp3        gen 16000 1 4817 16; lame --quiet -b 48 --resample 16 --nores.
+                MPEG-2 mono CBR with an Info frame and LAME tag; every frame
+                216 bytes with no bit reservoir, so the seek-cost test can
+                repeat them.
+notag.mp3       gen 44100 2 13230 16; lame --quiet -t -b 32 --resample 44.1:
+                no Xing frame, 13 frames of music.
+crc.mp3         gen 22050 2 4817 16; lame --quiet -p -V 6 --resample 22.05.
+                MPEG-2 VBR with CRCs and the bit reservoir. The Xing frame
+                has a CRC too, and its tag lies where it would without one.
+stereo.ogg      gen 16000 2 4817 16; quality 0.5, fill 400: three pages of
+                audio, the last page's granule 4817.
+mono.ogg        gen 16000 1 4817 16; quality 0.1, fill 4096: all the audio in
+                one page, the last, so its granule states only the end.

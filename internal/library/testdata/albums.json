@@ -1,0 +1,118 @@
+[
+  {
+    "id": "recital", "name": "Martha Argerich: Début Recital", "orderAlbumName": "martha argerich: debut recital",
+    "songCount": 6, "duration": 1500, "discs": {"1": ""},
+    "date": "1960-07", "minYear": 1960, "maxYear": 1960, "releaseDate": "1961", "catalogNum": "447 430-2",
+    "imageHash": "h-recital", "imageWidth": 1200, "imageHeight": 1198, "dominantColor": "#243a59",
+    "genres": [{"id": "g1", "name": "Classical"}, {"id": "g2", "name": "Keyboard"}],
+    "tags": {"recordlabel": ["Deutsche Grammophon"], "albumversion": ["The Originals"], "grouping": ["The Originals"], "genre": ["Classical", "Keyboard"]},
+    "participants": {
+      "albumartist": [{"id": "argerich", "name": "Martha Argerich"}],
+      "artist": [{"id": "argerich", "name": "Martha Argerich"}],
+      "composer": [{"id": "chopin", "name": "Frédéric Chopin"}, {"id": "brahms", "name": "Johannes Brahms"}, {"id": "liszt", "name": "Franz Liszt"}],
+      "performer": [{"id": "argerich", "name": "Martha Argerich", "subRole": "Piano"}]
+    },
+    "playCount": 3, "playDate": "2026-11-10T20:00:00Z", "createdAt": "2026-10-01T10:00:00Z"
+  },
+  {
+    "id": "concerto", "name": "Grieg; Schumann: Piano Concertos", "orderAlbumName": "grieg; schumann: piano concertos",
+    "songCount": 4, "duration": 2400, "discs": {"1": ""},
+    "date": "1981-09", "minYear": 1981, "maxYear": 1981, "releaseDate": "1982-05-12", "catalogNum": "410 021-2",
+    "genres": [{"id": "g1", "name": "Classical"}],
+    "tags": {"recordlabel": ["Deutsche Grammophon"]},
+    "participants": {
+      "albumartist": [{"id": "zimerman", "name": "Krystian Zimerman"}, {"id": "karajan", "name": "Herbert von Karajan"}, {"id": "bpo", "name": "Berliner Philharmoniker"}],
+      "artist": [{"id": "zimerman", "name": "Krystian Zimerman"}, {"id": "bpo", "name": "Berliner Philharmoniker"}, {"id": "karajan", "name": "Herbert von Karajan"}],
+      "composer": [{"id": "grieg", "name": "Edvard Grieg"}, {"id": "schumann", "name": "Robert Schumann"}],
+      "conductor": [{"id": "karajan", "name": "Herbert von Karajan"}],
+      "performer": [{"id": "bpo", "name": "Berliner Philharmoniker", "subRole": "Orchestra"}, {"id": "zimerman", "name": "Krystian Zimerman", "subRole": "Piano"}]
+    },
+    "starred": true, "createdAt": "2026-11-01T10:00:00Z"
+  },
+  {
+    "id": "box", "name": "Bernstein Conducts Haydn", "orderAlbumName": "bernstein conducts haydn",
+    "songCount": 8, "duration": 3000, "discs": {"1": "Symphonies", "2": "The Creation", "3": ""},
+    "minYear": 1971, "maxYear": 1986,
+    "genres": [{"id": "g1", "name": "Classical"}],
+    "tags": {"recordlabel": ["Sony Classical"], "grouping": ["Bernstein Century"]},
+    "participants": {
+      "albumartist": [{"id": "bernstein", "name": "Leonard Bernstein"}],
+      "artist": [{"id": "nyp", "name": "New York Philharmonic"}, {"id": "bernstein", "name": "Leonard Bernstein"}],
+      "composer": [{"id": "haydn", "name": "Joseph Haydn"}],
+      "conductor": [{"id": "bernstein", "name": "Leonard Bernstein"}],
+      "performer": [
+        {"id": "nyp", "name": "New York Philharmonic", "subRole": "Orchestra"},
+        {"id": "camerata", "name": "Camerata Singers", "subRole": "Choir"},
+        {"id": "kaplan", "name": "Abraham Kaplan", "subRole": "Chorus Master"},
+        {"id": "blegen", "name": "Judith Blegen", "subRole": "Soprano"}
+      ]
+    },
+    "createdAt": "2026-09-01T10:00:00Z"
+  },
+  {
+    "id": "noworks", "name": "Horowitz: Encores", "orderAlbumName": "horowitz: encores",
+    "songCount": 3, "duration": 600, "discs": {"1": "", "2": ""},
+    "releaseDate": "1990-05", "minYear": 0, "maxYear": 0,
+    "genres": [],
+    "tags": {},
+    "participants": {
+      "albumartist": [{"id": "horowitz", "name": "Vladimir Horowitz"}],
+      "artist": [{"id": "horowitz", "name": "Vladimir Horowitz"}]
+    },
+    "playDate": "2026-11-15T20:00:00Z", "createdAt": "2026-08-01T10:00:00Z"
+  },
+  {
+    "id": "noncontig", "name": "Grieg: Lyric Pieces", "orderAlbumName": "grieg: lyric pieces",
+    "songCount": 4, "duration": 600, "discs": {"1": ""},
+    "date": "1974", "minYear": 1974, "maxYear": 1974, "releaseDate": "1975",
+    "genres": [{"id": "g1", "name": "Classical"}],
+    "tags": {"recordlabel": ["Deutsche Grammophon"]},
+    "participants": {
+      "albumartist": [{"id": "gilels", "name": "Emil Gilels"}],
+      "artist": [{"id": "gilels", "name": "Emil Gilels"}],
+      "composer": [{"id": "grieg", "name": "Edvard Grieg"}],
+      "performer": [{"id": "gilels", "name": "Emil Gilels", "subRole": "Piano"}]
+    },
+    "createdAt": "2026-07-01T10:00:00Z"
+  },
+  {
+    "id": "quartet", "name": "Haydn: String Quartets, Op. 20", "orderAlbumName": "haydn: string quartets, op. 20",
+    "songCount": 1, "duration": 300, "discs": {"1": ""},
+    "minYear": 1990, "maxYear": 1990, "releaseDate": "1992",
+    "genres": [{"id": "g1", "name": "Classical"}],
+    "tags": {"recordlabel": ["Astrée"]},
+    "participants": {
+      "albumartist": [{"id": "mosaiques", "name": "Quatuor Mosaïques"}, {"id": "hobarth", "name": "Erich Höbarth"}, {"id": "bischof", "name": "Andrea Bischof"}],
+      "artist": [{"id": "mosaiques", "name": "Quatuor Mosaïques"}, {"id": "hobarth", "name": "Erich Höbarth"}, {"id": "bischof", "name": "Andrea Bischof"}],
+      "composer": [{"id": "haydn", "name": "Joseph Haydn"}],
+      "performer": [{"id": "hobarth", "name": "Erich Höbarth", "subRole": "Violin I"}, {"id": "bischof", "name": "Andrea Bischof", "subRole": "Violin Ii"}]
+    },
+    "createdAt": "2026-06-01T10:00:00Z"
+  },
+  {
+    "id": "anda", "name": "Mozart: Piano Concerto No. 21", "orderAlbumName": "mozart: piano concerto no. 21",
+    "songCount": 2, "duration": 1200, "discs": {"1": ""},
+    "minYear": 1961, "maxYear": 1961, "releaseDate": "1962",
+    "genres": [{"id": "g1", "name": "Classical"}],
+    "tags": {"recordlabel": ["Deutsche Grammophon"]},
+    "participants": {
+      "albumartist": [{"id": "anda", "name": "Géza Anda"}, {"id": "camerata-salzburg", "name": "Camerata Academica des Mozarteums Salzburg"}],
+      "artist": [{"id": "anda", "name": "Géza Anda"}, {"id": "camerata-salzburg", "name": "Camerata Academica des Mozarteums Salzburg"}],
+      "composer": [{"id": "mozart", "name": "Wolfgang Amadeus Mozart"}],
+      "conductor": [{"id": "anda", "name": "Géza Anda"}],
+      "performer": [{"id": "anda", "name": "Géza Anda", "subRole": "Piano"}, {"id": "camerata-salzburg", "name": "Camerata Academica des Mozarteums Salzburg", "subRole": "Orchestra"}]
+    },
+    "createdAt": "2026-05-01T10:00:00Z"
+  },
+  {
+    "id": "butterfly", "name": "The Butterfly Lovers: Four Recordings", "orderAlbumName": "butterfly lovers: four recordings",
+    "songCount": 5, "duration": 4000, "discs": {"1": "", "2": ""},
+    "minYear": 1959, "maxYear": 1978,
+    "tags": {},
+    "participants": {
+      "albumartist": [{"id": "yu-lina", "name": "Yu Lina"}],
+      "artist": [{"id": "yu-lina", "name": "Yu Lina"}]
+    },
+    "createdAt": "2026-04-01T10:00:00Z"
+  }
+]

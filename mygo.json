@@ -1,0 +1,21 @@
+{
+  "name": "Attacca",
+  "identifier": "dev.legibet.attacca",
+  "version": "0.1.0",
+  "copyright": "Copyright © 2026 legibet",
+  "license": "MIT",
+  "out": "build",
+  "macos": {
+    "icon": "assets/icon/AppIcon.icon"
+  },
+  "linux": {
+    "comment": "A Navidrome client for classical music",
+    "categories": ["AudioVideo", "Audio", "Player"],
+    "depends": {
+      "deb": ["libsecret-1-0", "libpulse0"],
+      "rpm": ["libsecret", "pulseaudio-libs"],
+      "arch": ["libsecret", "libpulse"]
+    },
+    "webview": false
+  }
+}

@@ -1,0 +1,47 @@
+version: "2"
+
+run:
+  # automation_e2e.go builds only with this tag.
+  build-tags:
+    - e2e
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gocritic
+    - intrange
+    - misspell
+    - modernize
+    - nolintlint
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - wastedassign
+  settings:
+    errcheck:
+      exclude-functions:
+        # An HTTP response body, closed after reading: the error says nothing.
+        - (io.Closer).Close
+        # A Windows function's last error, which says nothing where the
+        # result is not read.
+        - (*syscall.LazyProc).Call
+    misspell:
+      # A record label's name in the library test data.
+      ignore-rules:
+        - academica
+  exclusions:
+    paths:
+      - ^ref/
+      - ^build/
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    paths:
+      - ^ref/
+      - ^build/
