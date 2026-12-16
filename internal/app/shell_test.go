@@ -168,24 +168,21 @@ func barApp(t *testing.T, a *testApp, bar pageBar, width float32) *ui.Tester {
 	}, sidebarDefaultWidth+width, windowMinHeight, ui.TesterOptions{})
 }
 
-// testBar is a bar of Albums with a count, filters off or on, the sort, the
-// cover size and the filter field.
+// testBar is a bar of Albums with a count, the filter menu off or on, the
+// sort, the cover size and the filter field.
 func testBar(filtered bool) pageBar {
-	on := func() bool { return filtered }
-	filter := func(name, all, value string) barMenu {
-		m := barMenu{label: func() string { return name }, value: func() string { return all },
-			icon: iconFilter, shortAt: barShortFilters, short: "", on: on, build: func(*ui.Menu) {}}
+	filterValue := func() string {
 		if filtered {
-			m.value = func() string { return value }
+			return "Romantic · Original Masters"
 		}
-		return m
+		return "All albums"
 	}
 	return pageBar{
 		title:  func() string { return "Albums" },
 		detail: func() string { return "1,234 albums" },
 		menus: []barMenu{
-			filter("Period", "All periods", "Romantic"),
-			filter("Series", "All series", "Original Masters"),
+			{label: filterValue, value: filterValue, icon: iconFilter, shortAt: barShortFilters,
+				on: func() bool { return filtered }, build: func(*ui.Menu) {}},
 			{label: func() string { return "Sort by Recently added" }, prefix: "Sort by", value: func() string { return "Recently added" },
 				icon: iconSort, shortAt: barSortIcon, build: func(*ui.Menu) {}},
 			{label: func() string { return "Cover size" }, value: func() string { return "" }, icon: iconCovers, build: func(*ui.Menu) {}},
@@ -195,8 +192,8 @@ func testBar(filtered bool) pageBar {
 }
 
 // The top bar keeps its title whole: where room is short, the filter
-// field, the sort, the filters and the count give way first, with the
-// filters off and on; and they give way only where room is short.
+// field, the sort, the filter menu and the count give way first, with the
+// filter off and on; and they give way only where room is short.
 func TestTopBarKeepsTitle(t *testing.T) {
 	titleWidth := func(width float32, filtered bool) (float32, *ui.Tester) {
 		t.Helper()
@@ -210,7 +207,7 @@ func TestTopBarKeepsTitle(t *testing.T) {
 		return r.W, tt
 	}
 	whole, tt := titleWidth(1500, false)
-	if !tt.HasText("All periods") || !tt.HasText("Recently added") || !tt.HasText("1,234 albums") {
+	if !tt.HasText("All albums") || !tt.HasText("Recently added") || !tt.HasText("1,234 albums") {
 		t.Errorf("a wide bar gives way: %v", tt.Texts())
 	}
 	// The smallest window, with the queue open.
