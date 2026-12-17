@@ -2,6 +2,12 @@
 
 Attacca is a desktop client for [Navidrome](https://www.navidrome.org/), built for classical music libraries.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshot-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/screenshot-light.png">
+  <img alt="Attacca album view showing works grouped by movement, performer roles, and sleeve metadata" src="docs/images/screenshot-light.png">
+</picture>
+
 ## Install
 
 Download a release from [GitHub Releases](https://github.com/legibet/attacca/releases):
