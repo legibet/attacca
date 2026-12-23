@@ -54,7 +54,7 @@ func init() {
 // albumsScreen is the window showing the album grid of the snapshot.
 func albumsScreen(t *testing.T) (*testApp, func()) {
 	a := newLibraryTestApp(t)
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	return a, withTrafficLights(a.view)
 }
 
@@ -147,7 +147,7 @@ func gridWindow(t *testing.T, n int) (*testApp, *ui.Tester) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(fakeLibrary(n))
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	tt := a.window(t)
 	a.settle(tt)
 	return a, tt
@@ -206,7 +206,7 @@ func TestCardTooltips(t *testing.T) {
 	}
 	albums[0].Participants = navidrome.Participants{"albumartist": quartet}
 	a.setLibrary(library.New(albums, songs, nil))
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	tt := a.window(t)
 	a.settle(tt)
 
@@ -279,7 +279,7 @@ func TestBackRestoresGridScroll(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.settle(tt)
-	if p := a.nav.Peek().Path(); !strings.HasPrefix(p, "/album/") {
+	if p := a.nav.Path(); !strings.HasPrefix(p, "/album/") {
 		t.Fatalf("clicking an album went to %q", p)
 	}
 	if err := tt.Click("Back"); err != nil {
@@ -315,8 +315,8 @@ func TestFreshVisitStartsWhereLeft(t *testing.T) {
 	if second == first {
 		t.Fatal("the second visit did not scroll")
 	}
-	a.nav.Peek().Back()
-	a.nav.Peek().Back()
+	a.nav.Back()
+	a.nav.Back()
 	a.settle(tt)
 	if name, r := gridTop(t, a, tt); name != first || !near(r.Y, firstAt.Y) {
 		t.Errorf("Back finds the first visit at %s %v, it was left at %s", name, r, first)
@@ -404,8 +404,8 @@ func TestGridKeyboard(t *testing.T) {
 	}
 	tabTo(t, tt, order[0].Name)
 	press(tt, ui.KeyEnter)
-	if want := "/album/" + order[0].ID; a.nav.Peek().Path() != want {
-		t.Errorf("Return opened %q, want %q", a.nav.Peek().Path(), want)
+	if want := "/album/" + order[0].ID; a.nav.Path() != want {
+		t.Errorf("Return opened %q, want %q", a.nav.Path(), want)
 	}
 }
 
@@ -450,7 +450,7 @@ func TestTwoVisitsKeepTheirFocus(t *testing.T) {
 	if !tt.Focused(order[len(order)-1].Name) {
 		t.Fatalf("End in the second visit does not reach %s", order[len(order)-1].Name)
 	}
-	r := a.nav.Peek()
+	r := a.nav
 	r.Back()
 	r.Back()
 	a.settle(tt)
@@ -466,7 +466,7 @@ func TestCoverSizeKept(t *testing.T) {
 	a, _ := newSettingsTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(fakeLibrary(40))
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	tt := a.window(t)
 	a.settle(tt)
 	medium := columns(t, a, tt)
@@ -482,8 +482,8 @@ func TestCoverSizeKept(t *testing.T) {
 	}
 
 	// Another visit shows the same size.
-	a.nav.Peek().Push("/home")
-	a.nav.Peek().Push("/albums")
+	a.nav.Push("/home")
+	a.nav.Push("/albums")
 	a.settle(tt)
 	if n := columns(t, a, tt); n != large {
 		t.Errorf("another visit shows %d columns, the first %d", n, large)
@@ -588,7 +588,7 @@ func coverWindow(t *testing.T, n int, o ui.TesterOptions) (*testApp, *ui.Tester)
 	a := newCoverTestApp(t, solidCovers("al002"))
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(fakeLibrary(n))
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	tt := a.tester(t, a.view, windowWidth, windowHeight, o)
 	a.settleCovers(t, tt)
 	return a, tt
@@ -620,7 +620,7 @@ func TestCardClickMovesCoverFromCard(t *testing.T) {
 	}
 	a.settleCovers(t, tt)
 	to := magentaCovers(tt.Image())
-	if p := a.nav.Peek().Path(); p != "/album/al002" || len(to) != 1 {
+	if p := a.nav.Path(); p != "/album/al002" || len(to) != 1 {
 		t.Fatalf("the click shows %s, the cover at %v", p, to)
 	}
 	if green() {
@@ -665,17 +665,17 @@ func TestCoversStayAsGridChanges(t *testing.T) {
 		what   string
 		change func()
 	}{
-		{"Back returns to the grid", func() { a.nav.Peek().Back() }},
+		{"Back returns to the grid", func() { a.nav.Back() }},
 		{"the keyboard opens the album", func() {
 			tabTo(t, tt, "Album 002") // the card clicked, where the focus came back
 			press(tt, ui.KeyRight, ui.KeyLeft, ui.KeyEnter)
 		}},
-		{"Back returns again", func() { a.nav.Peek().Back() }},
+		{"Back returns again", func() { a.nav.Back() }},
 		{"the order changes", func() { chooseMenu(t, tt, "Sort by Name", "Year") }},
 		{"the filter field narrows the grid", func() { typeFilter("002")(t, a, tt) }},
 		{"the window narrows", func() { tt.Resize(windowMinWidth, windowHeight) }},
-		{"Home replaces Albums", func() { a.nav.Peek().Push("/home") }},
-		{"Albums replaces Home", func() { a.nav.Peek().Push("/albums") }},
+		{"Home replaces Albums", func() { a.nav.Push("/home") }},
+		{"Albums replaces Home", func() { a.nav.Push("/albums") }},
 	} {
 		if !still(t, a, tt, c.change) {
 			t.Errorf("the covers move as %s", c.what)
@@ -725,7 +725,7 @@ func TestAccountSwitchWithBothWindows(t *testing.T) {
 	}
 	a.waitDrained(t, func() bool { return a.lib.Peek() != nil && !a.libState.Peek().syncing })
 	a.settle(tt)
-	if r := a.nav.Peek(); r.Path() != startPage || r.CanGoBack() {
+	if r := a.nav; r.Path() != startPage || r.CanGoBack() {
 		t.Errorf("the main window shows %s after the switch, with a way back %v", r.Path(), r.CanGoBack())
 	}
 	if tt.HasText("Old A") {

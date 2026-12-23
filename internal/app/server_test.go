@@ -390,7 +390,7 @@ func TestFailedLaunchStatusDownloads(t *testing.T) {
 func TestSidebarClickChecks(t *testing.T) {
 	s := newScanServer(t, firstScan, "Old Album")
 	a := s.launch(t, true)
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	tt := a.window(t)
 	s.scan(false, secondScan, "Old Album", "New Album")
 

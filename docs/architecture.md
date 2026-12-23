@@ -4,7 +4,7 @@ This document describes Attacca's package layout, data flow, audio engine, and p
 
 ## Package Layout
 
-Attacca is written in Go with MyGo's native UI (`github.com/egoist/mygo` v1.0.0-beta.11), no frontend bundle, and no cgo. Because Attacca renders no web views, production builds pass `-tags=mygo_nowebview` and `mygo.json` sets `linux.webview: false`.
+Attacca is written in Go with MyGo's native UI (`github.com/egoist/mygo` v1.0.0-beta.15), no frontend bundle, and no cgo. Because Attacca renders no web views, production builds pass `-tags=mygo_nowebview` and `mygo.json` sets `linux.webview: false`.
 
 ```
 main.go                  entry point

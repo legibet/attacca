@@ -43,7 +43,7 @@ func (a *App) showInfo(albumID, trackID string) {
 // playing, as Cmd+I does; Now playing shows the track. With neither, it
 // does nothing.
 func (a *App) showInfoShown() {
-	if id, ok := strings.CutPrefix(a.nav.Peek().Path(), "/album/"); ok && !a.nowPlaying.open.Peek() {
+	if id, ok := strings.CutPrefix(a.nav.Path(), "/album/"); ok && !a.nowPlaying.open.Peek() {
 		id, err := url.PathUnescape(id)
 		if lib := a.lib.Peek(); err == nil && lib != nil && lib.Album(id) != nil {
 			a.showInfo(id, "")

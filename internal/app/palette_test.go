@@ -117,7 +117,7 @@ func TestPaletteEnterOpensResult(t *testing.T) {
 			selectKind(t, a, tt, tc.kind)
 			tt.Key(0, ui.KeyEnter)
 			a.settle(tt)
-			if got := a.nav.Peek().Path(); got != tc.path {
+			if got := a.nav.Path(); got != tc.path {
 				t.Errorf("Enter opened %q, want %q", got, tc.path)
 			}
 			if a.palette.open.Peek() {
@@ -137,7 +137,7 @@ func TestPaletteClickOpensResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.settle(tt)
-	if got := a.nav.Peek().Path(); got != "/album/al2" || a.palette.open.Peek() {
+	if got := a.nav.Path(); got != "/album/al2" || a.palette.open.Peek() {
 		t.Errorf("a click opened %q, palette open %v", got, a.palette.open.Peek())
 	}
 }
@@ -276,19 +276,6 @@ func TestSidebarSearchOpensPalette(t *testing.T) {
 		t.Fatal("no Search in the sidebar")
 		return ui.AccessInfo{}
 	}
-	row := search()
-	tt.ClickAt(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
-	tt.Frame()
-	if !a.palette.open.Peek() || a.nav.Peek().Path() != "/albums" {
-		t.Fatalf("a click on Search: palette open %v, on %s", a.palette.open.Peek(), a.nav.Peek().Path())
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if row := search(); row.Current != ui.CurrentNone {
-		t.Error("Search shows as the current page")
-	}
-
-	tt.Key(0, ui.KeyEscape) // nothing focused
 	tt.Key(0, ui.KeyTab)
 	if row := search(); !row.Focused {
 		t.Fatal("Tab does not start at Search")
@@ -302,6 +289,18 @@ func TestSidebarSearchOpensPalette(t *testing.T) {
 	tt.Frame()
 	if row := search(); a.palette.open.Peek() || !row.Focused {
 		t.Errorf("closing the palette leaves the focus elsewhere (open %v)", a.palette.open.Peek())
+	}
+
+	row := search()
+	tt.ClickAt(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
+	tt.Frame()
+	if !a.palette.open.Peek() || a.nav.Path() != "/albums" {
+		t.Fatalf("a click on Search: palette open %v, on %s", a.palette.open.Peek(), a.nav.Path())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if row := search(); row.Current != ui.CurrentNone {
+		t.Error("Search shows as the current page")
 	}
 }
 

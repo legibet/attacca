@@ -82,7 +82,7 @@ func (a *App) searchRow() ui.Element {
 // downloaded (checkLibrary).
 func (a *App) sidebarEntry(sec section) {
 	sidebarRow(sec.icon, sec.title, func() bool { return a.section.Get() == sec }, nil).OnClick(func() {
-		a.nav.Peek().Push(sec.path)
+		a.nav.Push(sec.path)
 		a.checkLibrary()
 	})
 }

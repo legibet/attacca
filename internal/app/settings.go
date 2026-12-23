@@ -62,7 +62,7 @@ func (s settings) outputOptions() output.Options {
 // map in tests.
 type secretStore interface {
 	Get(key string) ([]byte, error)
-	Set(key string, value []byte) error
+	Set(key string, value []byte, opts ...mygo.SecretOptions) error
 }
 
 // passwordKey is the Keychain's name of the password of user on server:
@@ -484,7 +484,7 @@ func (a *App) leaveServer() <-chan struct{} {
 	a.scanned, a.plays, a.favoriteChanges = time.Time{}, nil, nil
 	a.notices.Set(nil)
 	a.playerLib.Store(nil)
-	a.nav.Set(newRouter())
+	a.nav.Reset(startPage)
 	return stopped
 }
 

@@ -31,7 +31,7 @@ func init() {
 // homeScreen is the window showing Home of the snapshot.
 func homeScreen(t *testing.T) (*testApp, func()) {
 	a := newLibraryTestApp(t)
-	a.nav.Peek().Replace("/home")
+	a.nav.Replace("/home")
 	return a, withTrafficLights(a.view)
 }
 
@@ -58,7 +58,7 @@ func homeWindow(t *testing.T, n int) (*testApp, *ui.Tester) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(fakeLibrary(n))
-	a.nav.Peek().Replace("/home")
+	a.nav.Replace("/home")
 	tt := a.window(t)
 	a.settle(tt)
 	return a, tt
@@ -126,7 +126,7 @@ func TestHomeRowCardsAndKeys(t *testing.T) {
 	}
 	press(tt, ui.KeyEnter)
 	a.settle(tt)
-	if got := a.nav.Peek().Path(); got != "/album/"+added[cols-1].ID {
+	if got := a.nav.Path(); got != "/album/"+added[cols-1].ID {
 		t.Errorf("Return opened %s", got)
 	}
 }
@@ -137,7 +137,7 @@ func TestShowAllOpensGrid(t *testing.T) {
 	a, tt := browseApp(t, "/albums")
 	chooseMenu(t, tt, "All albums", "Period", "Romantic")
 	typeFilter("sym")(t, a, tt)
-	a.nav.Peek().Push("/home")
+	a.nav.Push("/home")
 	a.settle(tt)
 	if err := tt.Click("Show all"); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestShowAllOpensGrid(t *testing.T) {
 	// clock in a row can be equal on Windows.
 	start := time.Now()
 	for i, track := range []string{"soal1", "soal2"} {
-		a.nav.Peek().Push("/home")
+		a.nav.Push("/home")
 		a.recordPlay(track, start.Add(time.Duration(i)*time.Second))
 		a.settle(tt)
 		if err := tt.Click("Show all"); err != nil {

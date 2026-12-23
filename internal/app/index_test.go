@@ -42,7 +42,7 @@ func init() {
 func indexScreen(path string) func(t *testing.T) (*testApp, func()) {
 	return func(t *testing.T) (*testApp, func()) {
 		a := newLibraryTestApp(t)
-		a.nav.Peek().Replace(path)
+		a.nav.Replace(path)
 		return a, withTrafficLights(a.view)
 	}
 }
@@ -65,7 +65,7 @@ func labelsWindow(t *testing.T, n int) (*testApp, *ui.Tester) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(labelsLibrary(n))
-	a.nav.Peek().Replace("/labels")
+	a.nav.Replace("/labels")
 	tt := a.window(t)
 	a.settle(tt)
 	return a, tt
@@ -200,7 +200,7 @@ func TestIndexOpensEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.settle(tt)
-	if got := a.nav.Peek().Path(); got != entryPath(ixComposers, "beethoven") {
+	if got := a.nav.Path(); got != entryPath(ixComposers, "beethoven") {
 		t.Errorf("the name opened %s", got)
 	}
 	if !titled(tt, "Ludwig van Beethoven") {
@@ -211,7 +211,7 @@ func TestIndexOpensEntry(t *testing.T) {
 	}
 	a.settle(tt)
 	if !titled(tt, "Composers") {
-		t.Errorf("Back went to %s", a.nav.Peek().Path())
+		t.Errorf("Back went to %s", a.nav.Path())
 	}
 }
 
@@ -286,7 +286,7 @@ func TestIndexKeys(t *testing.T) {
 	}
 	press(tt, ui.KeyEnter)
 	a.settle(tt)
-	if got, want := a.nav.Peek().Path(), "/label/Label 119"; got != want {
+	if got, want := a.nav.Path(), "/label/Label 119"; got != want {
 		t.Errorf("Return opened %s", got)
 	}
 }
@@ -344,9 +344,9 @@ func TestIndexKeepsState(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s does not show", label)
 		}
-		a.nav.Peek().Push("/home")
+		a.nav.Push("/home")
 		a.settle(tt)
-		a.nav.Peek().Push("/labels")
+		a.nav.Push("/labels")
 		a.settle(tt)
 		if got, ok := tt.Find(label); !ok || !near(got.Y, r.Y) {
 			t.Errorf("a fresh visit shows %s at %v, the last at %v", label, got, r)
@@ -363,7 +363,7 @@ func TestIndexKeepsState(t *testing.T) {
 
 	typeFilter("label 01")(t, a, tt)
 	a.settle(tt)
-	a.nav.Peek().Push("/albums")
+	a.nav.Push("/albums")
 	a.settle(tt)
 	if err := tt.Click("Back"); err != nil {
 		t.Fatal(err)

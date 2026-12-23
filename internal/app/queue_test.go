@@ -73,9 +73,9 @@ func queueScreen(s snapshotAlbum, tracks func(t *testing.T, lib *library.Library
 	return func(t *testing.T) (*testApp, func()) {
 		a := newLibraryTestApp(t)
 		lib := a.lib.Peek()
-		a.nav.Peek().Replace("/albums")
+		a.nav.Replace("/albums")
 		if s != (snapshotAlbum{}) {
-			a.nav.Peek().Replace("/album/" + s.find(t, lib).ID)
+			a.nav.Replace("/album/" + s.find(t, lib).ID)
 		}
 		if tracks != nil {
 			a.setState(queueState(tracks(t, lib)))
@@ -334,7 +334,7 @@ func TestQueueMenu(t *testing.T) {
 	a.toggleQueue()
 	a.settle(tt)
 	choose(t, tt, "Notturno", "Show Album")
-	if got := a.nav.Peek().Path(); got != "/album/al2" {
+	if got := a.nav.Path(); got != "/album/al2" {
 		t.Errorf("Show Album opened %q", got)
 	}
 	choose(t, tt, "Remove Notturno", "Remove from Queue")

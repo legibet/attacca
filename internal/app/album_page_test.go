@@ -166,7 +166,7 @@ func openAlbumPage(t *testing.T, s snapshotAlbum) (*testApp, *library.Album) {
 	t.Helper()
 	a := newLibraryTestApp(t)
 	al := s.find(t, a.lib.Peek())
-	a.nav.Peek().Replace("/album/" + al.ID)
+	a.nav.Replace("/album/" + al.ID)
 	return a, al
 }
 
@@ -412,13 +412,13 @@ func TestAlbumCoverEnlarges(t *testing.T) {
 	}
 
 	// It is the album page's: another page showing under it closes it.
-	a.nav.Peek().Push("/albums")
-	a.nav.Peek().Back()
+	a.nav.Push("/albums")
+	a.nav.Back()
 	a.settle(tt)
 	if err := tt.Click("Enlarge cover"); err != nil {
 		t.Fatal(err)
 	}
-	a.nav.Peek().Forward()
+	a.nav.Forward()
 	a.settle(tt)
 	if _, ok := tt.Find("Cover"); ok {
 		t.Error("Forward leaves the enlarged cover open over another page")
@@ -468,7 +468,7 @@ func worksWindow(t *testing.T) (*testApp, *ui.Tester) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(worksLibrary())
-	a.nav.Peek().Replace("/album/a")
+	a.nav.Replace("/album/a")
 	tt := a.window(t)
 	a.settle(tt)
 	return a, tt
@@ -562,7 +562,7 @@ func TestAlbumPageCoverStaysAsQueueToggles(t *testing.T) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(fakeLibrary(1))
-	a.nav.Peek().Replace("/album/" + a.lib.Peek().Albums[0].ID)
+	a.nav.Replace("/album/" + a.lib.Peek().Albums[0].ID)
 	tt := a.window(t)
 	a.settle(tt)
 	// The page area, without the player bar, whose queue button fades.

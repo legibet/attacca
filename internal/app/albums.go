@@ -622,25 +622,11 @@ func (a *App) openAlbum(id string) {
 
 // openAlbumFrom shows the album page, its cover flying there from the card
 // whose token is card, as a click on the card does. The card's cover
-// showed its match in the frame before; the album page's takes it as the
-// page is made (albumPage).
-//
-// The router reads its Transition on each frame of a page transition and
-// ends the transition once it is PageNone, so the grid fades out under the
-// album page only while the router keeps PageMatch: until the cover lands.
+// showed its match in the frame before; the album page takes it as it is
+// made, with the page transition that carries the flight (albumPage).
 func (a *App) openAlbumFrom(card uint64, id string) {
-	c := ui.Current()
-	r := a.nav.Peek()
-	if a.cancelLanding != nil {
-		a.cancelLanding()
-	}
 	a.opening = card
-	r.Transition, r.Animation = ui.PageMatch, &openAlbumMotion
 	a.openAlbum(id)
-	ui.Flush()
+	ui.Flush() // the page is made, and takes the card
 	a.opening = 0
-	a.cancelLanding = c.After(motionOpenAlbum, func() {
-		r.Transition, r.Animation = ui.PageNone, nil
-		a.cancelLanding = nil
-	})
 }

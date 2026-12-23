@@ -77,6 +77,7 @@ func newTester(t *testing.T, view func(), w, h float32, o ui.TesterOptions) *ui.
 		for what, found := range map[string][]string{
 			"untracked reads": tt.Untracked(), "owned writes": tt.OwnedWrites(),
 			"static effects": tt.StaticEffects(), "store writes": tt.StoreWrites(),
+			"disposed memos": tt.DisposedMemos(),
 		} {
 			if len(found) > 0 {
 				t.Errorf("%s: %v", what, found)

@@ -55,7 +55,7 @@ func init() {
 func barScreen(filtered bool) func(t *testing.T) (*testApp, func()) {
 	return func(t *testing.T) (*testApp, func()) {
 		a := newTestApp(t)
-		a.nav.Peek().Replace("/albums")
+		a.nav.Replace("/albums")
 		bar := testBar(filtered)
 		return a, withTrafficLights(func() {
 			ui.Current().SetThemes(lightTheme, darkTheme)
@@ -71,7 +71,7 @@ func barScreen(filtered bool) func(t *testing.T) (*testApp, func()) {
 // shellScreen is the window on Albums with no server set up.
 func shellScreen(t *testing.T) (*testApp, func()) {
 	a := newTestApp(t)
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	return a, withTrafficLights(a.view)
 }
 
@@ -97,7 +97,7 @@ func withSidebar(w float32, setup func(t *testing.T) (*testApp, func())) func(t 
 func TestSidebarDrivesRouter(t *testing.T) {
 	a := newTestApp(t)
 	tt := a.window(t)
-	path := func() string { return a.nav.Peek().Path() }
+	path := func() string { return a.nav.Path() }
 
 	if err := tt.Click("Composers"); err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestMissingRecordPage(t *testing.T) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(fakeLibrary(1))
-	a.nav.Peek().Replace("/album/al009")
+	a.nav.Replace("/album/al009")
 	tt := a.window(t)
 	if !tt.HasText("This album is not in the library.") {
 		t.Errorf("the page says %v", tt.Texts())
@@ -335,7 +335,8 @@ func TestFilterFieldClears(t *testing.T) {
 }
 
 // Space plays and pauses wherever the focus is, also on a button, and
-// while nothing has it, but not in a text field, which takes it as text.
+// while nothing has it, but not in a text field, which takes it as text
+// until Escape, in the empty field, lets go of the focus.
 func TestSpacePlaysAndPauses(t *testing.T) {
 	a := newTestApp(t)
 	a.setLibrary(fakeLibrary(1))
@@ -347,9 +348,8 @@ func TestSpacePlaysAndPauses(t *testing.T) {
 		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
 		a.playbackKeys(root)
 		root.Children(func() {
-			ui.Box().Label("Title bar").Style(s.Height(topBarHeight)).DragWindow()
 			secondaryButton(nil, "Button").OnClick(func() { clicks++ })
-			textField(text).Label("Field")
+			filterField(text, ui.NewSignal(0), func() float32 { return filterFieldWidth })
 		})
 	}, 400, 300, ui.TesterOptions{})
 	// space reports whether Space reached the player, which tries to play
@@ -372,7 +372,7 @@ func TestSpacePlaysAndPauses(t *testing.T) {
 	if played := space(); !played || clicks > 0 {
 		t.Errorf("Space on a button: played %v, clicked %d times", played, clicks)
 	}
-	if err := tt.Click("Field"); err != nil {
+	if err := tt.Click("Filter"); err != nil {
 		t.Fatal(err)
 	}
 	if space() {
@@ -382,17 +382,10 @@ func TestSpacePlaysAndPauses(t *testing.T) {
 	if text.Peek() != " " {
 		t.Errorf("the field holds %q", text.Peek())
 	}
+	// Escape clears the field, and once more leaves it.
+	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyEscape)
 	if !space() {
-		t.Error("Space after Escape does not play")
-	}
-	if err := tt.Click("Field"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("Title bar"); err != nil {
-		t.Fatal(err)
-	}
-	if !space() {
-		t.Error("Space after a press on the title bar does not play")
+		t.Error("Space after Escape left the field does not play")
 	}
 }

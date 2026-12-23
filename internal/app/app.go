@@ -30,10 +30,9 @@ const onWindows = runtime.GOOS == "windows"
 // methods write them on the main thread.
 type App struct {
 	win *mygo.Window
-	// nav is the router of the window's pages, replaced when the account
-	// changes (leaveServer): a router's view follows the router it was
-	// made with, so the page area is made anew for the next.
-	nav    *ui.Signal[*ui.Router]
+	// nav is the router of the window's pages. A change of account resets
+	// it to the start page, without history (leaveServer).
+	nav    *ui.Router
 	covers *coverCache
 
 	// client is the server the library, covers, streams, play reports and
@@ -82,9 +81,6 @@ type App struct {
 	// opening is the token of the card whose cover flies to the album page
 	// being opened, while a click opens it, 0 otherwise (openAlbumFrom).
 	opening uint64
-	// cancelLanding, while a cover flies to the album page, cancels the timer
-	// that ends the flight's page transition (openAlbumFrom).
-	cancelLanding func()
 	// reveal is a track the album page shown is to bring into view, ""
 	// for none (showAlbum).
 	reveal *ui.Signal[string]
@@ -139,7 +135,7 @@ type App struct {
 // in coverDir ("" for no disk cache). It has no player yet (startPlayer).
 func newApp(fetch fetchFunc, coverDir string) *App {
 	a := &App{
-		nav:          ui.NewSignal(newRouter()),
+		nav:          newRouter(),
 		lib:          ui.NewSignal[*library.Library](nil),
 		playsRev:     ui.NewSignal(0),
 		favoritesRev: ui.NewSignal(0),
@@ -167,8 +163,8 @@ func newApp(fetch fetchFunc, coverDir string) *App {
 		}
 		return nil
 	}, nil)
-	a.section = ui.NewMemo(func() section { return sectionOf(a.nav.Get().Path()) })
-	a.filterShown = ui.NewMemo(func() bool { return !a.nowPlaying.open.Get() && a.hasFilterField(a.nav.Get().Location()) })
+	a.section = ui.NewMemo(func() section { return sectionOf(a.nav.Path()) })
+	a.filterShown = ui.NewMemo(func() bool { return !a.nowPlaying.open.Get() && a.hasFilterField(a.nav.Location()) })
 	a.play = newPlayback(a.lib)
 	return a
 }

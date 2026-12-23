@@ -52,7 +52,7 @@ func menuApp(t *testing.T, path string) (*testApp, *ui.Tester) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(paletteLibrary())
-	a.nav.Peek().Replace(path)
+	a.nav.Replace(path)
 	tt := a.window(t)
 	a.settle(tt)
 	return a, tt

@@ -33,11 +33,12 @@ type albumVisit struct {
 	match uint64
 }
 
-// albumPage shows the album id: its sleeve and its programme, or that the
-// library lacks it. page is the page's element, which shows while the
-// page does; width the page area's, which decides whether the sleeve
-// stacks over the programme.
-func (a *App) albumPage(id string, page ui.Element, width *ui.Memo[float32]) {
+// albumPage shows the album id on the page of rt: its sleeve and its
+// programme, or that the library lacks it. width is the page area's, which
+// decides whether the sleeve stacks over the programme. A page opened from
+// a card (openAlbumFrom) comes in with its cover flying from the card.
+func (a *App) albumPage(rt *ui.Route, id string, width *ui.Memo[float32]) {
+	c := ui.Current()
 	v := &albumVisit{
 		id: id,
 		album: ui.NewMemo(func() *library.Album {
@@ -50,7 +51,20 @@ func (a *App) albumPage(id string, page ui.Element, width *ui.Memo[float32]) {
 		composersOpen: ui.NewSignal(false),
 		match:         a.opening,
 	}
-	shown := page.InView(ui.InViewOptions{})
+	rt.Title(func() string {
+		if al := v.album.Get(); al != nil {
+			return al.Name
+		}
+		return ""
+	})
+	if v.match != 0 {
+		// The grid fades out under the page while the cover flies to it.
+		// Once it has landed, going back from the page and forward to it
+		// are at once, as between any other pages.
+		rt.Transition(ui.PageMatch)
+		rt.Animation(openAlbumMotion)
+		c.After(motionOpenAlbum, func() { rt.Transition(ui.PageNone) })
+	}
 	a.page(pageBar{title: func() string { return "" }}, func() {
 		ui.Show(func() bool { return v.album.Get() != nil }, func() {
 			stacked := ui.NewMemo(func() bool {
@@ -62,7 +76,7 @@ func (a *App) albumPage(id string, page ui.Element, width *ui.Memo[float32]) {
 						ui.DynamicOn(v.album.Get, func(al *library.Album) { a.sleeve(v, al) })
 					})
 				})
-				a.programme(v, stacked, shown)
+				a.programme(v, stacked, rt.Active)
 			})
 		}, func() { message("Not in the library", "This album is not in the library.") })
 	})
@@ -123,7 +137,7 @@ func (a *App) enlargeCover(id string) {
 func (a *App) enlargedCover() {
 	c := ui.Current()
 	e := &a.enlarged
-	ui.Watch(func() string { return a.nav.Get().Location() }, func(_, _ string) { e.open.Set(false) })
+	ui.Watch(a.nav.Location, func(_, _ string) { e.open.Set(false) })
 	ui.DialogBase(e.open, func(bg, panel ui.Element) {
 		bg.Style(s.Background(backdrop))
 		a.layerKeys(panel)
@@ -339,7 +353,7 @@ var playButtonLook = s.Of(s.Height(controlHeight), s.PaddingX(space4), s.Gap(spa
 // work headings and tracks; Return plays from the one selected. The
 // current track of the queue is marked, playing or not. While the page
 // shows, it brings into view the track a.reveal asks for.
-func (a *App) programme(v *albumVisit, stacked *ui.Memo[bool], shown ui.Reader[bool]) {
+func (a *App) programme(v *albumVisit, stacked *ui.Memo[bool], shown func() bool) {
 	items := ui.NewMemoFunc(func() []progItem { return programmeItems(v.album.Get(), stacked.Get()) }, slices.Equal)
 	keys := ui.NewMemoFunc(func() []progKey {
 		var keys []progKey
@@ -396,7 +410,7 @@ func (a *App) programme(v *albumVisit, stacked *ui.Memo[bool], shown ui.Reader[b
 	// A track asked for: its work's heading at the top for the first track
 	// of a work, else its row in the middle.
 	ui.Watch(func() string {
-		if !shown.Get() {
+		if !shown() {
 			return ""
 		}
 		return a.reveal.Get()

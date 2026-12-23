@@ -45,7 +45,7 @@ func init() {
 func entryScreen(ix int, pick func(l *library.Library) *library.Facet) func(t *testing.T) (*testApp, func()) {
 	return func(t *testing.T) (*testApp, func()) {
 		a := newLibraryTestApp(t)
-		a.nav.Peek().Replace(entryPath(ix, facetKey(pick(a.lib.Peek()))))
+		a.nav.Replace(entryPath(ix, facetKey(pick(a.lib.Peek()))))
 		return a, withTrafficLights(a.view)
 	}
 }
@@ -78,17 +78,17 @@ func TestEntryPage(t *testing.T) {
 
 	a.setLibrary(library.New(browseEntries()))
 	a.settle(tt)
-	a.nav.Peek().Push("/album/al0")
+	a.nav.Push("/album/al0")
 	a.settle(tt)
-	a.nav.Peek().Back()
+	a.nav.Back()
 	a.settle(tt)
 	sortedBy := func(o string) bool { _, ok := tt.AccessNamed("Sort by " + o); return ok }
 	if filterText(t, tt) != "symphony c" || !sortedBy("Name") || !slices.Equal(shown(tt, all...), []string{"Symphony C"}) {
 		t.Errorf("after a refresh and Back the page shows %v", tt.Texts())
 	}
 
-	a.nav.Peek().Push("/home")
-	a.nav.Peek().Push(path)
+	a.nav.Push("/home")
+	a.nav.Push(path)
 	a.settle(tt)
 	if filterText(t, tt) != "" || !sortedBy("Year") || !slices.Equal(shown(tt, all...), []string{"Symphony A", "Symphony C"}) {
 		t.Errorf("a fresh visit shows %v", tt.Texts())
@@ -121,7 +121,7 @@ func TestEntryNameWithPercent(t *testing.T) {
 	albums, songs, artists := browseEntries()
 	albums[0].Genres = []navidrome.Genre{{Name: "100% Classics"}}
 	a.setLibrary(library.New(albums, songs, artists))
-	a.nav.Peek().Replace(entryPath(ixGenres, "100% Classics"))
+	a.nav.Replace(entryPath(ixGenres, "100% Classics"))
 	tt := a.window(t)
 	a.settle(tt)
 	if !tt.HasText("100% Classics") {

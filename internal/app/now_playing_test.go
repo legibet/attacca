@@ -22,7 +22,7 @@ func nowPlayingWindow(t *testing.T, s snapshotAlbum) (*testApp, *library.Album, 
 	t.Helper()
 	a := newLibraryTestApp(t)
 	al := s.find(t, a.lib.Peek())
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	a.playTracks(al.Tracks, 1)
 	a.waitState(t, func(s player.State) bool { return s.Current.TrackID == al.Tracks[1].ID })
 	tt := a.window(t)
@@ -139,7 +139,7 @@ func TestNowPlayingMovesOnlyForPointer(t *testing.T) {
 	if !moving() {
 		t.Error("halfway, the cover does not grow out of the player bar's")
 	}
-	if _ = tt.Click("Composers"); a.nav.Peek().Path() == "/composers" {
+	if _ = tt.Click("Composers"); a.nav.Path() == "/composers" {
 		t.Error("the sidebar under Now playing takes a click on the way")
 	}
 	// The second click of a double click lands on the cover as it grows.
@@ -188,7 +188,7 @@ func TestNowPlayingMovesOnlyForPointer(t *testing.T) {
 func TestNowPlayingFadesWithReduceMotion(t *testing.T) {
 	a := newLibraryTestApp(t)
 	al := albumConcerto.find(t, a.lib.Peek())
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	a.setState(queueState(al.Tracks, 1))
 	tt := a.tester(t, a.view, windowWidth, windowHeight, ui.TesterOptions{ReduceMotion: true})
 	a.settle(tt)
@@ -248,7 +248,7 @@ func TestNowPlayingLinkOpensPage(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if path, _ := url.PathUnescape(a.nav.Peek().Path()); a.nowPlaying.open.Peek() || path != page {
+		if path, _ := url.PathUnescape(a.nav.Path()); a.nowPlaying.open.Peek() || path != page {
 			t.Fatalf("following %s leaves Now playing open %v on %s", label, a.nowPlaying.open.Peek(), path)
 		}
 	}
@@ -355,7 +355,7 @@ func TestLayersKeepSpace(t *testing.T) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(worksLibrary())
-	a.nav.Peek().Replace("/album/a")
+	a.nav.Replace("/album/a")
 	a.player.Add([]string{"a-1"})
 	a.flush(t)
 	tt := a.window(t)
@@ -545,7 +545,7 @@ func stopped(s *player.State) {
 func sidebarCoverScreen(s snapshotAlbum, change func(s *player.State)) func(t *testing.T) (*testApp, func()) {
 	return func(t *testing.T) (*testApp, func()) {
 		a := newLibraryTestApp(t)
-		a.nav.Peek().Replace("/albums")
+		a.nav.Replace("/albums")
 		st := queueState(s.find(t, a.lib.Peek()).Tracks, 1)
 		if change != nil {
 			change(&st)
@@ -578,7 +578,7 @@ func nowPlayingScreen(s snapshotAlbum, i int, change func(al *library.Album)) fu
 		if change != nil {
 			change(al)
 		}
-		a.nav.Peek().Replace("/album/" + al.ID)
+		a.nav.Replace("/album/" + al.ID)
 		a.setState(queueState(al.Tracks, i))
 		a.setNowPlaying(true, false)
 		return a, withTrafficLights(a.view)

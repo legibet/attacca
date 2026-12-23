@@ -72,7 +72,7 @@ func browseApp(t *testing.T, path string) (*testApp, *ui.Tester) {
 	a := newTestApp(t)
 	a.libState.Set(libraryState{configured: true})
 	a.setLibrary(library.New(browseEntries()))
-	a.nav.Peek().Replace(path)
+	a.nav.Replace(path)
 	tt := a.window(t)
 	a.settle(tt)
 	return a, tt
@@ -107,11 +107,11 @@ func TestAlbumPageLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.settle(tt)
-	if got := a.nav.Peek().Path(); got != entryPath(ixPerformers, "gilels") {
+	if got := a.nav.Path(); got != entryPath(ixPerformers, "gilels") {
 		t.Errorf("the performer's link went to %s", got)
 	}
 
-	a.nav.Peek().Replace("/album/al0")
+	a.nav.Replace("/album/al0")
 	a.settle(tt)
 	// The series is a link within the value of its fact, which starts
 	// where the value does.
@@ -121,8 +121,8 @@ func TestAlbumPageLinks(t *testing.T) {
 	}
 	tt.ClickAt(ui.Point{X: r.X + 1, Y: r.Y + r.H/2})
 	a.settle(tt)
-	if a.nav.Peek().Path() != "/albums" || a.albums.series.Peek() != "The Originals" {
-		t.Fatalf("the series link went to %s filtered by %q", a.nav.Peek().Path(), a.albums.series.Peek())
+	if a.nav.Path() != "/albums" || a.albums.series.Peek() != "The Originals" {
+		t.Fatalf("the series link went to %s filtered by %q", a.nav.Path(), a.albums.series.Peek())
 	}
 	if got := shown(tt, "Symphony A", "Sonatas B", "Symphony C"); !slices.Equal(got, []string{"Symphony A", "Symphony C"}) {
 		t.Errorf("the grid of the series shows %v", got)
@@ -219,8 +219,8 @@ func TestFilterFieldBelongsToPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.settle(tt)
-	if a.nav.Peek().Path() != "/album/al1" {
-		t.Fatalf("the card opened %s", a.nav.Peek().Path())
+	if a.nav.Path() != "/album/al1" {
+		t.Fatalf("the card opened %s", a.nav.Path())
 	}
 	a.focusFilter()
 	a.settle(tt)

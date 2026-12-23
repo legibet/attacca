@@ -94,7 +94,7 @@ A cross-album works view is deferred because it relies on exact work-name matchi
 - Tab order flows sidebar → top bar → page → queue panel → player bar. Lists, grids, indexes, the album programme, the queue, and Now Playing movements are each one Tab stop with arrow/Home/End navigation.
 - Keyboard row selection uses the hover plate only while keyboard-driven and never uses the accent colour (reserved for the playing track).
 - Text fields use neutral focus outlines, carets, and selections because red reads as invalid input.
-- `Escape` dismisses the topmost overlay or clears a focused filter field.
+- `Escape` dismisses the topmost overlay or clears a focused filter field; in an empty filter field it releases the focus.
 
 ### Settings
 

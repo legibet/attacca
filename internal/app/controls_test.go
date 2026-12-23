@@ -18,7 +18,7 @@ func TestPageLinkOpensPage(t *testing.T) {
 	if err := tt.Click("Composers"); err != nil {
 		t.Fatal(err)
 	}
-	if r := a.nav.Peek(); r.Path() != "/composers" || !r.CanGoBack() || a.nowPlaying.open.Peek() {
+	if r := a.nav; r.Path() != "/composers" || !r.CanGoBack() || a.nowPlaying.open.Peek() {
 		t.Errorf("after the link the pages show %s, Now playing open %v", r.Path(), a.nowPlaying.open.Peek())
 	}
 }

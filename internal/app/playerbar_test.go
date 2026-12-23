@@ -91,7 +91,7 @@ func playerScreen(s snapshotAlbum, change func(s *player.State)) func(t *testing
 		if s != (snapshotAlbum{}) {
 			al, i = s.find(t, lib), 1
 		}
-		a.nav.Peek().Replace("/album/" + al.ID)
+		a.nav.Replace("/album/" + al.ID)
 		if change != nil || s == (snapshotAlbum{}) {
 			st := queueState(al.Tracks, i)
 			if change != nil {
@@ -108,7 +108,7 @@ func playerScreen(s snapshotAlbum, change func(s *player.State)) func(t *testing
 func playerComposers(n int) func(t *testing.T) (*testApp, func()) {
 	return func(t *testing.T) (*testApp, func()) {
 		a := newLibraryTestApp(t)
-		a.nav.Peek().Replace("/albums")
+		a.nav.Replace("/albums")
 		for _, al := range a.lib.Peek().Albums {
 			if i := slices.IndexFunc(al.Tracks, func(tr *library.Track) bool { return len(tr.Composers) == n }); i >= 0 {
 				a.setState(queueState(al.Tracks, i))
@@ -196,11 +196,11 @@ func TestPlayerLayout(t *testing.T) {
 func TestBarNamesOpenTheirPages(t *testing.T) {
 	a := newLibraryTestApp(t)
 	al := albumConcerto.find(t, a.lib.Peek())
-	a.nav.Peek().Replace("/genres")
+	a.nav.Replace("/genres")
 	a.setState(queueState(al.Tracks, 1))
 	tt := a.window(t)
 	a.settle(tt)
-	path := func() string { return a.nav.Peek().Path() }
+	path := func() string { return a.nav.Path() }
 	composer, conductor := al.Tracks[1].Composers[0], al.Tracks[1].Credits[1]
 	for _, tc := range []struct{ name, path string }{
 		{composer.Name, entryPath(ixComposers, cmp.Or(composer.ID, composer.Name))},

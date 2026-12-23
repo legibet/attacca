@@ -41,7 +41,7 @@ func init() {
 // favoritesScreen is the window showing Favorites of the snapshot.
 func favoritesScreen(t *testing.T) (*testApp, func()) {
 	a := newLibraryTestApp(t)
-	a.nav.Peek().Replace("/favorites")
+	a.nav.Replace("/favorites")
 	return a, withTrafficLights(a.view)
 }
 

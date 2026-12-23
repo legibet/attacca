@@ -146,7 +146,7 @@ func TestGetInfoShown(t *testing.T) {
 		t.Errorf("Get info on the album page shows %+v", a.info.target.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
-	a.nav.Peek().Replace("/albums")
+	a.nav.Replace("/albums")
 	tt.Frame()
 	a.showInfoShown()
 	tt.Frame()

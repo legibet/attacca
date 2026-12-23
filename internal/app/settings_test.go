@@ -31,7 +31,7 @@ func (s fakeSecrets) Get(key string) ([]byte, error) {
 	return nil, mygo.ErrSecretNotFound
 }
 
-func (s fakeSecrets) Set(key string, value []byte) error {
+func (s fakeSecrets) Set(key string, value []byte, opts ...mygo.SecretOptions) error {
 	s[key] = value
 	return nil
 }
@@ -39,7 +39,7 @@ func (s fakeSecrets) Set(key string, value []byte) error {
 // lockedSecrets is a Keychain that refuses to store anything.
 type lockedSecrets struct{ fakeSecrets }
 
-func (lockedSecrets) Set(key string, value []byte) error {
+func (lockedSecrets) Set(key string, value []byte, opts ...mygo.SecretOptions) error {
 	return errors.New("the Keychain is locked")
 }
 
@@ -155,14 +155,14 @@ func TestSwitchLeavesOldLibraryBehind(t *testing.T) {
 	a.setLibrary(fakeLibrary(3))
 	a.heart("al000")
 	tt := a.window(t)
-	a.nav.Peek().Push("/albums")
+	a.nav.Push("/albums")
 	next := fakeServer(t, false, "New A", "New B")
 
 	connectWith(t, a, next.ServerURL(), "listener", "secret")
 	if a.lib.Peek() != nil || len(a.favoriteChanges) > 0 || len(a.favorites.Peek()) > 0 {
 		t.Error("the old library's state is still there after the switch")
 	}
-	if r := a.nav.Peek(); r.Path() != startPage || r.CanGoBack() {
+	if r := a.nav; r.Path() != startPage || r.CanGoBack() {
 		t.Errorf("the pages show %s after the switch", r.Path())
 	}
 	a.waitDrained(t, func() bool { return a.lib.Peek() != nil })
@@ -176,7 +176,7 @@ func TestSwitchLeavesOldLibraryBehind(t *testing.T) {
 	if err := tt.Click("Albums"); err != nil {
 		t.Fatal(err)
 	}
-	if r := a.nav.Peek(); r.Path() != "/albums" || !r.CanGoBack() {
+	if r := a.nav; r.Path() != "/albums" || !r.CanGoBack() {
 		t.Errorf("after a click on Albums the pages show %s", r.Path())
 	}
 }

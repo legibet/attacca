@@ -227,7 +227,7 @@ func newRowKeys[K comparable](list ui.Element, rows rowList[K]) *rowKeys[K] {
 			}
 		}).
 		OnKey(func(ev ui.KeyEvent) bool {
-			keys := ui.Untrack(rows.keys)
+			keys := rows.keys()
 			if ev.Mods != 0 || !list.Focused() || len(keys) == 0 {
 				return false
 			}
@@ -238,7 +238,7 @@ func newRowKeys[K comparable](list ui.Element, rows rowList[K]) *rowKeys[K] {
 				// list starts it.
 				switch {
 				case !shown:
-					pick(keys, ui.Untrack(rows.start))
+					pick(keys, rows.start())
 				case ev.Key == ui.KeyUp:
 					pick(keys, k.index-1)
 				default:
@@ -277,9 +277,9 @@ func newRowKeys[K comparable](list ui.Element, rows rowList[K]) *rowKeys[K] {
 	// As the keyboard's focus shows it, the selection starts on the start
 	// row; a key shows it where the key moved it.
 	ui.Watch(k.shown.Get, func(shown, was bool) {
-		keys := ui.Untrack(rows.keys)
+		keys := rows.keys()
 		if shown && !was && !k.keyed.Peek() && len(keys) > 0 {
-			start := ui.Untrack(rows.start)
+			start := rows.start()
 			k.sel.Set(keys[start])
 			k.index = start
 			rows.reveal(start)

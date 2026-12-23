@@ -88,12 +88,12 @@ func sectionOf(path string) section {
 func (a *App) showPage(path string) {
 	a.setNowPlaying(false, false)
 	a.enlarged.open.Set(false)
-	a.nav.Peek().Push(path)
+	a.nav.Push(path)
 }
 
-// pages shows the pages of router r, in a page area width DIPs wide.
-func (a *App) pages(r *ui.Router, width *ui.Memo[float32]) ui.Element {
-	return r.View(func(rt *ui.Route) {
+// pages shows the router's pages, in a page area width DIPs wide.
+func (a *App) pages(width *ui.Memo[float32]) ui.Element {
+	return a.nav.View(func(rt *ui.Route) {
 		switch {
 		case rt.Match("/home"):
 			rt.Title("Home")
@@ -108,16 +108,7 @@ func (a *App) pages(r *ui.Router, width *ui.Memo[float32]) ui.Element {
 			a.albumsView()
 			return
 		case rt.Match("/album/{id}"):
-			id := rt.Param("id")
-			rt.Title(func() string {
-				if lib := a.lib.Get(); lib != nil {
-					if al := lib.Album(id); al != nil {
-						return al.Name
-					}
-				}
-				return ""
-			})
-			a.albumPage(id, rt.Page(), width)
+			a.albumPage(rt, rt.Param("id"), width)
 			return
 		default:
 			for i, ix := range browseIndexes {

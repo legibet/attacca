@@ -12,7 +12,7 @@ Every colour, type style, radius, spacing, size and duration lives in `internal/
 
 ## MyGo
 
-The project pins `github.com/egoist/mygo` v1.0.0-beta.11, whose views run once and follow signals. Check its API directly in `go list -m -f '{{.Dir}}' github.com/egoist/mygo`.
+The project pins `github.com/egoist/mygo` v1.0.0-beta.15, whose views run once and follow signals. Check its API directly in `go list -m -f '{{.Dir}}' github.com/egoist/mygo`.
 
 ## Checks
 

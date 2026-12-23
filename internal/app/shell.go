@@ -38,9 +38,7 @@ func (a *App) view() {
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Invisible(covered)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
 				a.sidebar(sidebarW)
-				ui.DynamicOn(a.nav.Get, func(r *ui.Router) {
-					a.pages(r, pageW).Style(s.Grow(1), s.MinWidth(0))
-				})
+				a.pages(pageW).Style(s.Grow(1), s.MinWidth(0))
 				a.queuePanel()
 				a.sidebarEdge(sidebarW)
 			})
@@ -57,8 +55,8 @@ func (a *App) view() {
 // playbackKeys has Space play and pause in root, the column around
 // everything, unless the focus takes text. Keys go to the focus and the
 // elements around it, so root takes the focus whenever nothing else has
-// it: as the window opens, after Escape, and after a press on what moves
-// the window. Taking Space before a focused button, it plays rather than
+// it: as the window opens, when a field lets go of it, and when what had
+// it goes away. Taking Space before a focused button, it plays rather than
 // clicks; a field leaves it to be typed. The Playback menu has the other
 // keys.
 //
@@ -79,7 +77,7 @@ func (a *App) playbackKeys(root ui.Element) {
 		case f.root || f.layer:
 		case was.layer:
 			c.Post(func() {
-				if !ui.Untrack(root.FocusWithin) && !ui.Untrack(layerOpen) {
+				if !root.FocusWithin() && !layerOpen() {
 					root.Focus()
 				}
 			})
@@ -328,7 +326,6 @@ var topBarLook = s.Of(s.Height(topBarHeight), s.PaddingStart(topBarInset), s.NoS
 // its filter field. It moves the window as a title bar does.
 func (a *App) topBar(bar pageBar) {
 	c := ui.Current()
-	r := a.nav.Peek()
 	row := ui.Row()
 	end := ui.NewMemo(func() float32 {
 		if a.queue.open.Get() {
@@ -345,8 +342,8 @@ func (a *App) topBar(bar pageBar) {
 	})
 	step := func() int { return layout.Get().step }
 	row.Style(topBarLook, s.PaddingEnd(end)).DragWindow().Draw(rule(edgeBottom)).Children(func() {
-		iconButton(iconBack, iconSize, "Back").Disabled(func() bool { return !r.CanGoBack() }).OnClick(r.Back)
-		iconButton(iconForward, iconSize, "Forward").Disabled(func() bool { return !r.CanGoForward() }).OnClick(r.Forward)
+		iconButton(iconBack, iconSize, "Back").Disabled(func() bool { return !a.nav.CanGoBack() }).OnClick(a.nav.Back)
+		iconButton(iconForward, iconSize, "Forward").Disabled(func() bool { return !a.nav.CanGoForward() }).OnClick(a.nav.Forward)
 		ui.Row().Style(s.Shrink(1), s.MinWidth(0), s.MarginStart(space3), s.Align(s.Baseline)).Children(func() {
 			typePageTitle.textOf(bar.title).Style(s.TextColor(textPrimary), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).
 				TooltipTruncated()
@@ -378,19 +375,25 @@ func (a *App) topBar(bar pageBar) {
 
 // filterField is the field that narrows the page's list to what its text
 // matches, width DIPs wide. Escape in it clears it, as does the button
-// that stands in it while it holds text. Each request counted in focus
+// that stands in it while it holds text; Escape in an empty field lets go
+// of the focus, so that Space plays again. Each request counted in focus
 // after it is made gives it the focus, its text selected, while its page
 // shows (focusFilter).
 func filterField(text *ui.Signal[string], focus *ui.Signal[int], width func() float32) {
+	c := ui.Current()
 	const inset = (controlHeight - clearButtonSize) / 2
 	held := func() bool { return text.Get() != "" }
 	ui.Box().Style(s.Width(width), s.NoShrink(true)).Children(func() {
 		in := textField(text).Placeholder("Filter").
 			OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEscape || k.Mods != 0 || k.Text() == "" {
+				if k.Key != ui.KeyEscape || k.Mods != 0 {
 					return false
 				}
-				k.SetText("")
+				if k.Text() == "" {
+					c.Blur()
+				} else {
+					k.SetText("")
+				}
 				return true
 			})
 		in.Label("Filter").Style(s.Width(s.Fill), s.When(held, s.PaddingEnd(inset+clearButtonSize)))
