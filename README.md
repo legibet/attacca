@@ -22,8 +22,6 @@ Builds are unsigned. On macOS, clear the quarantine attribute after copying the 
 xattr -dr com.apple.quarantine /Applications/Attacca.app
 ```
 
-On Windows, if SmartScreen warns on launch, choose More info → Run anyway.
-
 ## Build from source
 
 Requires Go 1.27.4 or later.
