@@ -1,5 +1,7 @@
 # Attacca
 
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/attacca)
+
 Attacca is a desktop client for [Navidrome](https://www.navidrome.org/), built for classical music libraries.
 
 <picture>
