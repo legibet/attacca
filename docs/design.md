@@ -96,6 +96,10 @@ A cross-album works view is deferred because it relies on exact work-name matchi
 - Text fields use neutral focus outlines, carets, and selections because red reads as invalid input.
 - `Escape` dismisses the topmost overlay or clears a focused filter field; in an empty filter field it releases the focus.
 
+### Updates
+
+- Attacca checks for a new version shortly after launch and then daily, and shows its release notes in MyGo's update window, where the user installs, postpones, or skips it. **Check for Updates…** (App menu on macOS, Help elsewhere) checks on request. Nothing installs without a confirmation unless the user ticks automatic installation in that window; such updates take effect at the next launch and never interrupt playback.
+
 ### Settings
 
 - Separate window (`Cmd+,` / `Ctrl+,`) with Server (address, user, password; saved only after a successful login) and, on macOS only, Audio (output device and sample-rate matching, off by default).

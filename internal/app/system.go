@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/legibet/attacca/internal/library"
@@ -62,9 +63,9 @@ func (a *App) startSystem() {
 // appMenu returns the menu bar: the standard menus of a Mac app, and the
 // Playback menu. Its keys are written with CmdOrCtrl, the platform's
 // modifier: Cmd alone is the Super key off macOS. Only macOS has the
-// application menu, so elsewhere Settings and Quit are File's. An item
-// is not a handler of the window: what changes signals goes through
-// post.
+// application menu, so elsewhere Settings and Quit are File's and Check for
+// Updates is Help's. An item is not a handler of the window: what changes
+// signals goes through post.
 func appMenu(a *App) *mygo.Menu {
 	do := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) { fn() }
@@ -79,10 +80,13 @@ func appMenu(a *App) *mygo.Menu {
 	settings := &mygo.MenuItem{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: posted(a.openSettings)}
 	getInfo := &mygo.MenuItem{Label: "Get Info", Accelerator: "CmdOrCtrl+I", Click: posted(a.showInfoShown)}
 	var app, file []*mygo.MenuItem
+	help := &mygo.MenuItem{Role: mygo.RoleHelp}
 	if onMac {
-		// The app menu's standard items, with Settings after About.
+		// The app menu's standard items, with Check for Updates
+		// and Settings after About.
 		app = []*mygo.MenuItem{{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleAbout},
+			updater.MenuItem(),
 			mygo.Separator(),
 			settings,
 			mygo.Separator(),
@@ -97,6 +101,7 @@ func appMenu(a *App) *mygo.Menu {
 		file = []*mygo.MenuItem{getInfo, mygo.Separator(), {Role: mygo.RoleClose}}
 	} else {
 		file = []*mygo.MenuItem{getInfo, mygo.Separator(), settings, mygo.Separator(), {Role: mygo.RoleClose}, {Role: mygo.RoleQuit}}
+		help = &mygo.MenuItem{Label: "Help", Submenu: []*mygo.MenuItem{updater.MenuItem()}}
 	}
 	// Space plays and pauses from the window (playbackKeys), not as the
 	// Play item's key: a menu takes its keys before a text field could
@@ -149,7 +154,7 @@ func appMenu(a *App) *mygo.Menu {
 				Click: posted(a.toggleQueue)},
 		}},
 		{Role: mygo.RoleWindowMenu},
-		{Role: mygo.RoleHelp},
+		help,
 	}...))
 }
 

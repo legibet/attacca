@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-latest, platform: "darwin/universal" }
+          - { name: macOS, os: macos-latest, platform: "darwin/universal", args: '-sign "Attacca Release Signing"' }
           - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
           - { name: Windows, os: ubuntu-latest, platform: "windows/amd64" }
     steps:
@@ -39,24 +39,55 @@ jobs:
       - name: Install NSIS for Windows installer
         if: matrix.name == 'Windows'
         run: sudo apt-get update && sudo apt-get install -y nsis
+      # The certificate is self-signed and does not satisfy Gatekeeper. It
+      # gives every version the same signing identity, without which macOS
+      # asks for the login password after each update before the new version
+      # may read the server password in the Keychain.
+      - name: Import the macOS signing certificate
+        if: matrix.name == 'macOS'
+        env:
+          MACOS_SIGNING_PEM: ${{ secrets.MACOS_SIGNING_PEM }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          pem="$RUNNER_TEMP/signing.pem"
+          password="$(openssl rand -base64 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s\n' "$MACOS_SIGNING_PEM" > "$pem"
+          security import "$pem" -k "$keychain" -T /usr/bin/codesign
+          rm "$pem"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
       - name: Build
         env:
+          GH_TOKEN: ${{ github.token }}
           GOFLAGS: -tags=mygo_nowebview
-        run: go tool mygo build -platform "${{ matrix.platform }}"
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "MYGO_UPDATER_PRIVATE_KEY secret is not set" >&2
+            exit 1
+          fi
+          go tool mygo build -platform "${{ matrix.platform }}" ${{ matrix.args }}
       - name: Stage release files
         shell: bash
         run: |
+          # The first signed release of a platform has no deltas.
+          shopt -s nullglob
           mkdir -p dist
+          cp build/*/update-*.json build/*/*.tar.gz build/*/*.delta dist/
           case "${{ matrix.name }}" in
             macOS)
               cp build/darwin-universal/*.dmg dist/
               ;;
             Linux)
-              cp build/linux-*/*.tar.gz build/linux-*/*.deb build/linux-*/*.rpm dist/
+              cp build/linux-*/*.deb build/linux-*/*.rpm dist/
+              # This script installs on macOS too.
               cp build/linux-amd64/install.sh dist/
               ;;
             Windows)
-              cp build/windows-*/*-setup-*.exe dist/
+              cp build/windows-amd64/*-setup-*.exe build/windows-amd64/install.ps1 dist/
               ;;
           esac
           ls -la dist/
@@ -83,8 +114,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The section of CHANGELOG.md that the update window shows.
+          jq -r .notes dist/update-darwin-universal.json > notes.md
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+              --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
           fi
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist/*

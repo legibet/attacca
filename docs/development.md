@@ -73,19 +73,31 @@ Changes touching menus, shortcuts, fonts, top-bar chrome, or `mygo.json` should 
 
 Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
 
+### Signing secrets
+
+The workflow needs two repository secrets:
+
+| Secret | Contents | If lost |
+|---|---|---|
+| `MYGO_UPDATER_PRIVATE_KEY` | `mygo-update.key`, signs updates | Installed copies accept no further updates and must be reinstalled |
+| `MACOS_SIGNING_PEM` | `macos-signing.pem`, the private key and certificate named `Attacca Release Signing` | macOS asks once more for Keychain access after the next update |
+
+Keep the originals outside the repository, with a backup.
+
+### Cutting a release
+
 1. Run the full local check suite on `main`:
    ```sh
    golangci-lint run && go tool mygo vet && go test -race ./...
    ```
-2. Update `"version"` in `mygo.json` (semantic version without a leading `v`, e.g. `"0.1.0"`), commit, and push `main`.
+2. Set `"version"` in `mygo.json` (semantic version without a leading `v`) and add a `## <version>` section to `CHANGELOG.md`. The build fails without that section: it becomes the release notes and the text of the update window. Commit and push `main`.
 3. Create and push the matching tag:
    ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v0.2.0
+   git push origin v0.2.0
    ```
-4. Wait for the **Release** workflow to complete. It verifies that the tag matches `mygo.json`, builds all targets (`darwin/universal`, `linux/amd64`, `linux/arm64`, `windows/amd64`), generates `SHA256SUMS`, and uploads all artifacts to a **Draft Release**.
-5. Review the uploaded assets on the draft release, write concise release notes, and publish:
+4. Wait for the **Release** workflow. It builds and signs all targets and uploads them, with update manifests and `SHA256SUMS`, to a **draft release**.
+5. Review the draft and publish it. Publishing offers the update to every installed copy:
    ```sh
-   gh release edit v0.1.0 --notes "<release notes>"
-   gh release edit v0.1.0 --draft=false
+   gh release edit v0.2.0 --draft=false
    ```

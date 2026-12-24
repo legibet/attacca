@@ -5,6 +5,10 @@
   "copyright": "Copyright © 2026 legibet",
   "license": "MIT",
   "out": "build",
+  "updates": {
+    "github": "legibet/attacca",
+    "publicKey": "jBCxpw8w5bttFZjX1x81NYs/2g1LIgCgoHSqmeFE0xM="
+  },
   "macos": {
     "icon": "assets/icon/AppIcon.icon"
   },

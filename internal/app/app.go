@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/legibet/attacca/internal/library"
@@ -217,6 +218,8 @@ func Run() error {
 	// grow to twice its live size before a collection, the default, would
 	// spend memory to save little work.
 	debug.SetGCPercent(50)
+	// The interface is in English only, so the update window is too.
+	mygo.Use(updater.New(updater.Options{Language: "en"}))
 	mygo.App.WhenReady(func() {
 		a := newApp(nil, appDir(mygo.PathCache, "covers"))
 		a.covers.fetch = a.fetchCover // reads a.client, so made once a is

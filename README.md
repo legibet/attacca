@@ -10,17 +10,28 @@ Attacca is a desktop client for [Navidrome](https://www.navidrome.org/), built f
 
 ## Install
 
-Download a release from [GitHub Releases](https://github.com/legibet/attacca/releases):
-
-- **macOS**: Open `attacca-<version>.dmg` and drag `Attacca.app` to Applications.
-- **Linux**: Install the `.deb` or `.rpm`, or place `attacca-<version>-linux-<arch>.tar.gz` next to `install.sh` and run `sh install.sh`.
-- **Windows**: Run `attacca-setup-<version>-amd64.exe`.
-
-Builds are unsigned. On macOS, clear the quarantine attribute after copying the app to Applications:
+**macOS and Linux**
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/Attacca.app
+curl -fsSL https://github.com/legibet/attacca/releases/latest/download/install.sh | sh
 ```
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://github.com/legibet/attacca/releases/latest/download/install.ps1 | iex
+```
+
+### Manual download
+
+[GitHub Releases](https://github.com/legibet/attacca/releases) also has:
+
+- **macOS**: `attacca-<version>.dmg`. The app is not notarized, so after dragging it to Applications, clear the quarantine attribute:
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/Attacca.app
+  ```
+- **Linux**: `.deb` and `.rpm` packages.
+- **Windows**: `attacca-setup-<version>-amd64.exe`.
 
 ## Build from source
 

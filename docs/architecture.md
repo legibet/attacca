@@ -67,6 +67,12 @@ Navidrome's computed date fields cross-fill missing dates (for example, copying 
 - **Virtualized album grid**: Built as a `ui.List` of card rows so row height adapts dynamically to card width.
 - **Cover cache**: Fetches server-scaled covers sized for 2x displays only while a cover view is in view (or within one row of the viewport). Decodes off the main thread, keeps visible covers plus up to 32 MB of recently viewed decoded pixels in memory, and releases freed memory back to the OS after 10 seconds of inactivity. Go's GC target is set to `50` because cover pixel buffers contain no pointers and keeping the heap tighter costs little GC work.
 
+## Updates and Signing
+
+MyGo's updater plugin reads the update manifests of the latest GitHub release and installs only archives signed with the Ed25519 key whose public half is in `mygo.json`. Copies installed with `install.sh`, `install.ps1`, the `.dmg`, or the Windows installer update themselves; `.deb` and `.rpm` installs belong to the package manager and do not.
+
+macOS releases are signed with a fixed self-signed certificate. The Keychain grants access to a signing identity, and an ad-hoc signature is a new identity in every build, so ad-hoc updates would make macOS ask for the login password each time before the app could read the server password. The certificate does not satisfy Gatekeeper; `install.sh` avoids the quarantine attribute instead.
+
 ## Platform Differences
 
 Platform branches in `internal/app` use `onMac` and `onWindows`.
@@ -74,7 +80,7 @@ Platform branches in `internal/app` use `onMac` and `onWindows`.
 | Area | macOS (primary) | Linux | Windows 11 (best effort) |
 |---|---|---|---|
 | **Shortcuts** | `Cmd` | `Ctrl` | `Ctrl`; Quit has no shortcut (`Alt+F4` / close quits) |
-| **Menus** | System menu bar with App menu | Auto-hidden window menu bar (`Alt`/`F10`); Settings and Quit in File | Hidden menu bar opening as popup (`Alt`/`F10`); Settings and Exit in File |
+| **Menus** | System menu bar with App menu | Auto-hidden window menu bar (`Alt`/`F10`); Settings and Quit in File, Check for Updates in Help | Hidden menu bar opening as popup (`Alt`/`F10`); Settings and Exit in File, Check for Updates in Help |
 | **Typography** | New York + Songti SC / SF | fontconfig `serif` / desktop UI sans | Sitka Text + SimSun / Segoe UI |
 | **Window chrome** | Hidden-inset title bar, custom traffic lights | Desktop-managed buttons; top bar clears right-side buttons | Right-side window buttons; initial window clamped to primary work area |
 | **System media & secrets** | MediaPlayer Now Playing, Keychain | MPRIS, Secret Service (GNOME Keyring / KWallet) | System Media Transport Controls, Credential Manager |
