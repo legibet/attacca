@@ -350,7 +350,7 @@ func TestFilterMatchesAlbumAndFacet(t *testing.T) {
 		{},
 		{
 			Name:      "Dvořák: Symphony No. 9",
-			Credits:   []Credit{{Artist: Artist{Name: "Karl Böhm"}}},
+			Credits:   []Credit{{Name: "Karl Böhm"}},
 			Composers: []Artist{{Name: "Antonín Dvořák"}},
 		},
 		{Name: "珍藏梁祝：小提琴协奏曲"},
