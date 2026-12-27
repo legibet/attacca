@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"image"
-	"log"
 	"slices"
 	"strconv"
 	"strings"
@@ -574,9 +573,7 @@ func (a *App) nowPlayingMovement(t *library.Track, current *ui.Selector[string],
 // setSidebarCover moves the current cover into the sidebar, or back into
 // the player bar, and saves the choice.
 func (a *App) setSidebarCover(on bool) {
-	if err := a.saveSettings(func(st *settings) { st.SidebarCover = on }); err != nil {
-		log.Printf("attacca: save settings: %v", err)
-	}
+	a.saveSettings(func(st *settings) { st.SidebarCover = on })
 }
 
 // sidebarCover shows the current cover at the bottom of the sidebar while

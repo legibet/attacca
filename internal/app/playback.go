@@ -129,6 +129,9 @@ func (a *App) setState(s player.State) {
 	if a.sys != nil {
 		a.sys.update(s)
 	}
+	if a.session == sessionReading && (len(s.Rows) > 0 || s.Status != player.Stopped) {
+		a.session = sessionLive
+	}
 	if a.session == sessionRestoring && slices.EqualFunc(s.Rows, a.restoring, func(r player.Row, id player.EntryID) bool { return r.ID == id }) {
 		// A library shown since the restore began may lack some of its
 		// tracks: they go before the session is saved again.
@@ -197,6 +200,9 @@ type sessionStage uint8
 const (
 	// sessionUnread: the saved session waits for the first library.
 	sessionUnread sessionStage = iota
+	// sessionReading: the saved session is being read off the main thread.
+	// Saving now would write the empty queue over it.
+	sessionReading
 	// sessionRestoring: the player has been given the saved session, and
 	// its restored state has yet to come back. Saving now would write the
 	// empty queue over it.
@@ -237,23 +243,19 @@ func (a *App) saveSessionIn(d time.Duration) {
 	a.saveTimer, a.saveAt = timer, at
 }
 
-// saveSession writes the player's session to the session file, once it
-// has been restored and until the app quits. Main thread.
+// saveSession snapshots the player's session and enqueues it for
+// background persistence, once the session has been restored and until
+// the app quits. Main thread.
 func (a *App) saveSession() {
 	if a.sessionPath == "" || a.session != sessionLive {
 		return
 	}
-	data, err := json.Marshal(a.player.Session())
-	if err == nil {
-		err = writeFileAtomic(a.sessionPath, data)
-	}
-	if err != nil {
-		log.Printf("attacca: save session: %v", err)
-	}
+	a.persist.writeSession(a.sessionPath, a.player.Session())
 }
 
-// endSession saves the session a last time as the app quits. No save
-// waiting runs after it. Main thread.
+// endSession saves the session a last time as the app quits and flushes
+// pending persistence work synchronously before returning. No save waiting
+// runs after it. Main thread.
 func (a *App) endSession() {
 	if a.saveTimer != nil {
 		a.saveTimer.Stop()
@@ -261,23 +263,45 @@ func (a *App) endSession() {
 	}
 	a.saveSession()
 	a.session = sessionEnded
+	a.persist.close()
 }
 
-// restoreSession gives the player the saved session, paused, without the
-// entries whose tracks have left the library. Saving starts once the
-// player's state shows the restored queue. Main thread.
+// restoreSession reads the saved session off the main thread and gives it
+// to the player, paused, without the entries whose tracks have left the
+// library. Saving starts once the player's state shows the restored queue.
+// Main thread.
 func (a *App) restoreSession() {
-	a.session = sessionLive
 	if a.sessionPath == "" {
+		a.session = sessionLive
 		return
 	}
-	data, err := os.ReadFile(a.sessionPath)
+	a.session = sessionReading
+	path := a.sessionPath
+	go func() {
+		data, err := os.ReadFile(path)
+		var s player.Session
+		if err == nil {
+			err = json.Unmarshal(data, &s)
+		}
+		a.post(func() { a.applyRestoredSession(s, err) })
+	}()
+}
+
+// applyRestoredSession finishes restoreSession on the main thread if the
+// app did not leave the server, start playback, or quit while the file was
+// being read. Main thread.
+func (a *App) applyRestoredSession(s player.Session, err error) {
+	if a.session != sessionReading {
+		return
+	}
+	lib := a.lib.Peek()
+	if cur := a.play.state.Peek(); lib == nil || len(cur.Rows) > 0 || cur.Status != player.Stopped {
+		a.session = sessionLive
+		return
+	}
+	a.session = sessionLive
 	if errors.Is(err, os.ErrNotExist) {
 		return
-	}
-	var s player.Session
-	if err == nil {
-		err = json.Unmarshal(data, &s)
 	}
 	if err == nil {
 		err = a.player.Restore(s)
@@ -287,7 +311,6 @@ func (a *App) restoreSession() {
 		return
 	}
 	a.removeMissing(s.Queue.Entries)
-	lib := a.lib.Peek()
 	for _, e := range s.Queue.Entries {
 		if lib.Track(e.TrackID) != nil {
 			a.restoring = append(a.restoring, e.ID)
@@ -327,6 +350,9 @@ func trackIDs(tracks []*library.Track) []string {
 // leave the queue as it is.
 func (a *App) playTracks(tracks []*library.Track, start int) {
 	if len(tracks) > 0 {
+		if a.session == sessionReading {
+			a.session = sessionLive
+		}
 		a.player.Play(trackIDs(tracks), start)
 	}
 }
@@ -337,12 +363,25 @@ func (a *App) shuffleTracks(tracks []*library.Track) {
 	if len(tracks) == 0 {
 		return
 	}
+	if a.session == sessionReading {
+		a.session = sessionLive
+	}
 	a.player.SetShuffle(true)
 	a.player.Play(trackIDs(tracks), rand.IntN(len(tracks)))
 }
 
 // playNext puts tracks after the current entry of the queue.
-func (a *App) playNext(tracks []*library.Track) { a.player.PlayNext(trackIDs(tracks)) }
+func (a *App) playNext(tracks []*library.Track) {
+	if len(tracks) > 0 && a.session == sessionReading {
+		a.session = sessionLive
+	}
+	a.player.PlayNext(trackIDs(tracks))
+}
 
 // addToQueue puts tracks at the end of the queue.
-func (a *App) addToQueue(tracks []*library.Track) { a.player.Add(trackIDs(tracks)) }
+func (a *App) addToQueue(tracks []*library.Track) {
+	if len(tracks) > 0 && a.session == sessionReading {
+		a.session = sessionLive
+	}
+	a.player.Add(trackIDs(tracks))
+}

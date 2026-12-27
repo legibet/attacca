@@ -27,6 +27,7 @@ func TestSessionRoundTripDropsMissingTracks(t *testing.T) {
 	a.player.SetVolume(40)
 	a.waitState(t, func(s player.State) bool { return s.Volume == 40 })
 	a.saveSession()
+	a.persist.flush()
 
 	b := newTestApp(t)
 	b.sessionPath = path
@@ -104,6 +105,7 @@ func TestSessionNotSavedWhileRestoring(t *testing.T) {
 	a.player.Add([]string{"soal000", "soal001"})
 	a.flush(t)
 	a.saveSession()
+	a.persist.flush()
 	saved, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +120,7 @@ func TestSessionNotSavedWhileRestoring(t *testing.T) {
 	}
 	b.waitState(t, func(s player.State) bool { return len(s.Rows) == 1 })
 	b.saveSession()
+	b.persist.flush()
 	if got := savedTracks(t, path); !slices.Equal(got, []string{"soal001"}) {
 		t.Errorf("once restored, saved %v", got)
 	}
@@ -179,6 +182,7 @@ func TestLibraryDuringRestoreDropsMissingTracks(t *testing.T) {
 	a.player.Add([]string{"soal000", "soal001", "soal002"})
 	a.flush(t)
 	a.saveSession()
+	a.persist.flush()
 
 	b := newTestApp(t)
 	b.sessionPath = path

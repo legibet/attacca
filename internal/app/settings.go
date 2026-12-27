@@ -161,21 +161,23 @@ func (a *App) loadSettings() {
 }
 
 // saveSettings makes change to the settings the app runs with and to the
-// settings file, and writes the file. Main thread.
-func (a *App) saveSettings(change func(*settings)) error {
+// settings file, and enqueues writing the file off the main thread. Main thread.
+func (a *App) saveSettings(change func(*settings)) {
+	a.saveSettingsOnError(change, nil)
+}
+
+// saveSettingsOnError is saveSettings with an optional callback invoked from
+// the persistence worker if writing the file fails. Main thread.
+func (a *App) saveSettingsOnError(change func(*settings), onErr func(error)) {
 	s := &a.settings
 	current := s.current.Peek()
 	change(&current)
 	s.current.Set(current)
 	change(&s.file)
 	if s.path == "" {
-		return nil
+		return
 	}
-	data, err := json.MarshalIndent(s.file, "", "\t")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(s.path, data)
+	a.persist.writeSettings(s.path, s.file, onErr)
 }
 
 // openSettings shows the Settings window, bringing it forward when it is
@@ -440,9 +442,15 @@ func (a *App) connected(client *navidrome.Client, password string, err error) {
 		s.failure.Set("Connected, but the password couldn’t be saved.")
 		server(&current)
 		s.current.Set(current)
-	} else if err := a.saveSettings(server); err != nil {
-		log.Printf("attacca: save settings: %v", err)
-		s.failure.Set("Connected, but the settings couldn’t be saved.")
+	} else {
+		a.saveSettingsOnError(server, func(error) {
+			a.post(func() {
+				cur := s.current.Peek()
+				if cur.Server == client.ServerURL() && cur.User == client.User() {
+					s.failure.Set("Connected, but the settings couldn’t be saved.")
+				}
+			})
+		})
 	}
 	s.password = password
 	if same {
@@ -474,11 +482,13 @@ func (a *App) connected(client *navidrome.Client, password string, err error) {
 // queue. Main thread.
 func (a *App) leaveServer() <-chan struct{} {
 	stopped := a.player.Clear()
+	if a.saveTimer != nil {
+		a.saveTimer.Stop()
+		a.saveTimer = nil
+	}
 	a.session, a.restoring = sessionLive, nil
 	if a.sessionPath != "" {
-		if err := os.Remove(a.sessionPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("attacca: %v", err)
-		}
+		a.persist.deleteSession(a.sessionPath)
 	}
 	a.lib.Set(nil)
 	a.scanned, a.plays, a.favoriteChanges = time.Time{}, nil, nil
@@ -493,9 +503,7 @@ func (a *App) leaveServer() <-chan struct{} {
 // the listener changed, so that a value the environment gives for the other
 // is not saved with it. Main thread.
 func (a *App) commitAudio(change func(*settings)) {
-	if err := a.saveSettings(change); err != nil {
-		log.Printf("attacca: save settings: %v", err)
-	}
+	a.saveSettings(change)
 	a.player.SetOutput(a.settings.current.Peek().outputOptions())
 }
 

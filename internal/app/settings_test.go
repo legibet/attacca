@@ -108,6 +108,8 @@ func TestConnectSwitchesServer(t *testing.T) {
 	next := fakeServer(t, false, "New A", "New B", "New C")
 
 	connectWith(t, a, next.ServerURL(), "listener", "secret")
+	a.persist.flush()
+	a.drain()
 	if f := a.settings.failure.Peek(); f != "" {
 		t.Fatalf("Connect failed: %s", f)
 	}
@@ -311,6 +313,7 @@ func TestEnvironmentNotSaved(t *testing.T) {
 	if err := tt.Click(matchRateLabel); err != nil {
 		t.Fatal(err)
 	}
+	a.persist.flush()
 	var saved settings
 	if data, err := os.ReadFile(a.settings.path); err != nil || json.Unmarshal(data, &saved) != nil {
 		t.Fatalf("no settings file: %v", err)

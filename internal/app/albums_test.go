@@ -476,6 +476,7 @@ func TestCoverSizeKept(t *testing.T) {
 	if large >= medium {
 		t.Errorf("Large shows %d columns, Medium %d", large, medium)
 	}
+	a.persist.flush()
 	data, err := os.ReadFile(a.settings.path)
 	if err != nil || !strings.Contains(string(data), `"coverSize": "large"`) {
 		t.Errorf("the settings file holds %s (%v)", data, err)

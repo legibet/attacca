@@ -103,12 +103,14 @@ type App struct {
 	// sessionPath is the file that keeps the session, "" for none, and
 	// session is where saving it stands (playback.go). restoring is the
 	// queue the restored session comes back with; saveTimer is the save
-	// waiting, due at saveAt.
+	// waiting, due at saveAt. persist writes settings.json and session.json
+	// off the main thread (persist.go).
 	sessionPath string
 	session     sessionStage
 	restoring   []player.EntryID
 	saveTimer   *time.Timer
 	saveAt      time.Time
+	persist     persistenceWorker
 
 	// The panels over or beside the pages.
 	queue      queuePanel
