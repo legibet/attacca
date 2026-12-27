@@ -37,7 +37,7 @@ irm https://github.com/legibet/attacca/releases/latest/download/install.ps1 | ie
 
 ## Build from source
 
-Requires Go 1.27.4 or later.
+Requires Go 1.27.5 or later.
 
 Run locally:
 
