@@ -86,11 +86,24 @@ func (l *Library) buildSearch() {
 	}
 	for kind, facets := range map[SearchKind][]*Facet{SearchComposer: l.Composers, SearchPerformer: l.Performers, SearchLabel: l.Labels} {
 		for _, f := range facets {
-			e := add(kind, f.Name, SearchResult{Facet: f})
-			if s := foldName(f.SortName); s != e.name {
-				e.sortName = s
-				e.initials |= initials(s)
+			folded, init := f.filterName, f.filterInitials
+			if !f.filterFolded {
+				folded = foldName(f.Name)
+				init = initials(folded)
 			}
+			e := searchEntry{
+				name:     folded,
+				length:   utf8.RuneCountInString(f.Name),
+				initials: init,
+				result:   SearchResult{Kind: kind, Facet: f},
+			}
+			if f.SortName != f.Name {
+				if s := foldName(f.SortName); s != e.name {
+					e.sortName = s
+					e.initials |= initials(s)
+				}
+			}
+			ix[kind] = append(ix[kind], e)
 		}
 	}
 }
@@ -234,6 +247,56 @@ func (f Filter) Matches(names ...string) bool {
 	}
 	folded := foldName(strings.Join(names, " "))
 	return initials(folded)&f.q.initials == f.q.initials && f.q.matches(folded)
+}
+
+// MatchesAlbum reports whether every word of the query matches a's name,
+// album artists or composers, using the pre-folded key built by New.
+func (f Filter) MatchesAlbum(a *Album) bool {
+	if f.Empty() {
+		return true
+	}
+	if a == nil {
+		return false
+	}
+	folded, init := a.filterName, a.filterInitials
+	if !a.filterFolded {
+		folded, init = albumFilterKey(a)
+	}
+	return init&f.q.initials == f.q.initials && f.q.matches(folded)
+}
+
+// MatchesFacet reports whether every word of the query matches fa's name,
+// using the pre-folded key built by New.
+func (f Filter) MatchesFacet(fa *Facet) bool {
+	if f.Empty() {
+		return true
+	}
+	if fa == nil {
+		return false
+	}
+	folded, init := fa.filterName, fa.filterInitials
+	if !fa.filterFolded {
+		folded = foldName(fa.Name)
+		init = initials(folded)
+	}
+	return init&f.q.initials == f.q.initials && f.q.matches(folded)
+}
+
+// albumFilterKey builds the folded filter string and initials bitmask for a,
+// combining its name, album artist credits and composers separated by spaces.
+func albumFilterKey(a *Album) (string, uint64) {
+	var b strings.Builder
+	b.WriteString(a.Name)
+	for _, c := range a.Credits {
+		b.WriteByte(' ')
+		b.WriteString(c.Name)
+	}
+	for _, c := range a.Composers {
+		b.WriteByte(' ')
+		b.WriteString(c.Name)
+	}
+	folded := foldName(b.String())
+	return folded, initials(folded)
 }
 
 // initials returns a set of the first bytes of the words of a folded
