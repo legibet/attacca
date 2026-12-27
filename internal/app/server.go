@@ -9,8 +9,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/legibet/attacca/internal/library"
 	"github.com/legibet/attacca/internal/navidrome"
@@ -107,6 +110,58 @@ func (a *App) checkLibrary() {
 	}()
 }
 
+// refreshLibrary downloads the library from the server now, even when the
+// server's last scan has not changed. It does nothing without a client or
+// while the copy on disk is read or the library downloads. Main thread.
+func (a *App) refreshLibrary() {
+	client, cachePath := a.client.Load(), a.libraryPath
+	if st := a.libState.Peek(); client == nil || st.reading || st.syncing {
+		return
+	}
+	a.libState.Set(libraryState{configured: true, syncing: true})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), scanStatusTimeout)
+		scan, err := client.ScanStatus(ctx)
+		cancel()
+		if err != nil {
+			log.Printf("attacca: %v", err)
+		}
+		a.download(client, cachePath, scan.LastScan)
+	}()
+}
+
+// rescanLibrary asks the server to scan its library and checks for a
+// completed scan once the request answers. It does nothing without a
+// client or while the copy on disk is read or the library downloads.
+// Main thread.
+func (a *App) rescanLibrary() {
+	client := a.client.Load()
+	if st := a.libState.Peek(); client == nil || st.reading || st.syncing {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), scanStatusTimeout)
+		_, err := client.StartScan(ctx)
+		cancel()
+		a.post(func() {
+			if a.client.Load() != client {
+				return
+			}
+			if err != nil {
+				log.Printf("attacca: %v", err)
+				if a.lib.Peek() != nil {
+					a.addErrorToast("Couldn’t rescan the library", err)
+				} else if st := a.libState.Peek(); !st.reading && !st.syncing {
+					st.err = err
+					a.libState.Set(st)
+				}
+				return
+			}
+			a.checkLibrary()
+		})
+	}()
+}
+
 // download downloads client's library, saves it at cachePath and shows
 // it; scanned is the time of the server's last scan read before the
 // download began. When the download fails, the library shown stays. The
@@ -153,8 +208,25 @@ func (a *App) refreshed(lib *library.Library, scanned time.Time, err error) {
 			lib.SetFavorite(f.albumID, f.on, f.at)
 		}
 		a.setLibrary(lib)
+	} else if a.lib.Peek() != nil {
+		a.addErrorToast("Couldn’t refresh the library", err)
 	}
 	a.plays, a.favoriteChanges = nil, nil
+}
+
+// libraryError says why a library request failed, turning auth and network
+// errors into words a listener can act on.
+func libraryError(err error) string {
+	if errors.Is(err, navidrome.ErrUnauthorized) || errors.As(err, new(*url.Error)) {
+		return loginError(err)
+	}
+	return err.Error()
+}
+
+// addErrorToast queues an error toast for the main window to show. Main thread.
+func (a *App) addErrorToast(title string, err error) {
+	toast := ui.Toast{Title: title, Description: libraryError(err), Type: "error", Timeout: toastErrorTime}
+	a.notices.Set(append(slices.Clip(a.notices.Peek()), toast))
 }
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}

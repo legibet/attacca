@@ -79,6 +79,8 @@ func appMenu(a *App) *mygo.Menu {
 	}
 	settings := &mygo.MenuItem{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: posted(a.openSettings)}
 	getInfo := &mygo.MenuItem{Label: "Get Info", Accelerator: "CmdOrCtrl+I", Click: posted(a.showInfoShown)}
+	refreshLibrary := &mygo.MenuItem{ID: "refresh-library", Label: "Refresh Library", Accelerator: "CmdOrCtrl+R", Disabled: true, Click: posted(a.refreshLibrary)}
+	rescanLibrary := &mygo.MenuItem{ID: "rescan-library", Label: "Rescan Library", Disabled: true, Click: posted(a.rescanLibrary)}
 	var app, file []*mygo.MenuItem
 	help := &mygo.MenuItem{Role: mygo.RoleHelp}
 	if onMac {
@@ -98,9 +100,9 @@ func appMenu(a *App) *mygo.Menu {
 			mygo.Separator(),
 			{Role: mygo.RoleQuit},
 		}}}
-		file = []*mygo.MenuItem{getInfo, mygo.Separator(), {Role: mygo.RoleClose}}
+		file = []*mygo.MenuItem{getInfo, mygo.Separator(), refreshLibrary, rescanLibrary, mygo.Separator(), {Role: mygo.RoleClose}}
 	} else {
-		file = []*mygo.MenuItem{getInfo, mygo.Separator(), settings, mygo.Separator(), {Role: mygo.RoleClose}, {Role: mygo.RoleQuit}}
+		file = []*mygo.MenuItem{getInfo, mygo.Separator(), refreshLibrary, rescanLibrary, mygo.Separator(), settings, mygo.Separator(), {Role: mygo.RoleClose}, {Role: mygo.RoleQuit}}
 		help = &mygo.MenuItem{Label: "Help", Submenu: []*mygo.MenuItem{updater.MenuItem()}}
 	}
 	// Space plays and pauses from the window (playbackKeys), not as the
@@ -179,24 +181,33 @@ func (sy *system) update(s player.State) {
 
 // menuMarks is the state of the items that follow what the views change.
 type menuMarks struct {
-	queue, nowPlaying, filter bool
+	queue, nowPlaying, filter, refresh bool
 }
 
 // followMenus keeps Show Queue and Now Playing checked while their views
-// are open, and Edit › Filter enabled while the page shown has a filter
-// field. Views open and close the panels and change the page themselves,
-// so the window's root view follows those signals, as no model method
-// sees every change.
+// are open, Edit › Filter enabled while the page shown has a filter field,
+// and Refresh Library and Rescan Library enabled while a server is
+// configured and the library is neither reading nor syncing. Views open
+// and close the panels and change the page themselves, so the window's
+// root view follows those signals, as no model method sees every change.
 func (a *App) followMenus() {
 	if a.sys == nil {
 		return
 	}
 	ui.Watch(func() menuMarks {
-		return menuMarks{a.queue.open.Get(), a.nowPlaying.open.Get(), a.filterShown.Get()}
+		st := a.libState.Get()
+		return menuMarks{
+			queue:      a.queue.open.Get(),
+			nowPlaying: a.nowPlaying.open.Get(),
+			filter:     a.filterShown.Get(),
+			refresh:    st.configured && !st.reading && !st.syncing,
+		}
 	}, func(m, _ menuMarks) {
 		a.sys.menu.ItemByID("queue").SetChecked(m.queue)
 		a.sys.menu.ItemByID("now-playing").SetChecked(m.nowPlaying)
 		a.sys.menu.ItemByID("filter").SetEnabled(m.filter)
+		a.sys.menu.ItemByID("refresh-library").SetEnabled(m.refresh)
+		a.sys.menu.ItemByID("rescan-library").SetEnabled(m.refresh)
 	})
 }
 

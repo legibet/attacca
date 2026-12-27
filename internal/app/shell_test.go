@@ -1,11 +1,19 @@
 package app
 
 import (
+	"errors"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/legibet/attacca/internal/navidrome"
 	"github.com/legibet/attacca/internal/player"
 )
 
@@ -17,6 +25,12 @@ func init() {
 		frameScreen{"shell-loading", windowWidth, windowHeight, func(t *testing.T) (*testApp, func()) {
 			a, view := shellScreen(t)
 			a.libState.Set(libraryState{configured: true, syncing: true})
+			return a, view
+		}, nil},
+		// A failed initial load of the library, with recovery actions.
+		frameScreen{"shell-failed", windowWidth, windowHeight, func(t *testing.T) (*testApp, func()) {
+			a, view := shellScreen(t)
+			a.libState.Set(libraryState{configured: true, err: &url.Error{Op: "Get", URL: "http://music.local", Err: errors.New("connection refused")}})
 			return a, view
 		}, nil},
 
@@ -387,5 +401,82 @@ func TestSpacePlaysAndPauses(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	if !space() {
 		t.Error("Space after Escape left the field does not play")
+	}
+}
+
+// On stageFailed, noLibrary formats auth and network errors with loginError,
+// renders Try again and Open Settings buttons, and clicking Try again retries
+// loading the library.
+func TestFailedLibraryRecovery(t *testing.T) {
+	s := newScanServer(t, firstScan, "Recovered Album")
+	a := newTestApp(t)
+	a.client.Store(s.client)
+	a.libraryPath = filepath.Join(t.TempDir(), "library.cache")
+	a.nav.Replace("/albums")
+	a.libState.Set(libraryState{configured: true, err: navidrome.ErrUnauthorized})
+	tt := a.window(t)
+
+	if !tt.HasText("Couldn’t load the library") || !tt.HasText("Wrong user name or password.") {
+		t.Fatalf("auth error not formatted with loginError: %v", tt.Texts())
+	}
+	if !hasLabel(tt, "Try again") || !hasLabel(tt, "Open Settings") {
+		t.Fatalf("recovery buttons missing on stageFailed")
+	}
+
+	a.libState.Set(libraryState{configured: true, err: &url.Error{Op: "Get", URL: "http://music.local", Err: errors.New("dial tcp: refused")}})
+	tt.Frame()
+	if !tt.HasText("Can’t reach the server at this address.") {
+		t.Fatalf("network error not formatted with loginError: %v", tt.Texts())
+	}
+
+	if err := tt.Click("Try again"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, a)
+	tt.Frame()
+	if got := albumNames(a.lib.Peek().Albums); !slices.Equal(got, []string{"Recovered Album"}) {
+		t.Errorf("after Try again the app shows %v, want [Recovered Album]", got)
+	}
+}
+
+var useUpdaterOnce sync.Once
+
+// followMenus disables Refresh Library and Rescan Library when no server is
+// configured or while reading or syncing, and enables them when idle.
+func TestFollowMenusRefreshItems(t *testing.T) {
+	useUpdaterOnce.Do(func() { mygo.Use(updater.New(updater.Options{Language: "en"})) })
+	a := newTestApp(t)
+	menu := appMenu(a.App)
+	a.sys = &system{a: a.App, menu: menu}
+	refreshItem := menu.ItemByID("refresh-library")
+	rescanItem := menu.ItemByID("rescan-library")
+	if refreshItem == nil || rescanItem == nil {
+		t.Fatal("refresh-library or rescan-library missing from appMenu")
+	}
+	if refreshItem.Accelerator != "CmdOrCtrl+R" {
+		t.Errorf("refresh-library accelerator = %q, want CmdOrCtrl+R", refreshItem.Accelerator)
+	}
+
+	tt := a.window(t)
+	if !refreshItem.Disabled || !rescanItem.Disabled {
+		t.Errorf("items enabled without a configured server: refresh=%v rescan=%v", !refreshItem.Disabled, !rescanItem.Disabled)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		state    libraryState
+		disabled bool
+	}{
+		{"reading", libraryState{configured: true, reading: true}, true},
+		{"syncing", libraryState{configured: true, syncing: true}, true},
+		{"idle", libraryState{configured: true}, false},
+		{"failed", libraryState{configured: true, err: errors.New("boom")}, false},
+		{"unconfigured", libraryState{}, true},
+	} {
+		a.libState.Set(tc.state)
+		tt.Frame()
+		if refreshItem.Disabled != tc.disabled || rescanItem.Disabled != tc.disabled {
+			t.Errorf("%s: disabled refresh=%v rescan=%v, want %v", tc.name, refreshItem.Disabled, rescanItem.Disabled, tc.disabled)
+		}
 	}
 }

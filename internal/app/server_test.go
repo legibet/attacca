@@ -160,6 +160,13 @@ type scanServer struct {
 	lastScan time.Time
 	// statusFails makes the scan status requests fail.
 	statusFails bool
+	// startScanFails makes startScan requests fail; startScans counts them.
+	startScanFails bool
+	startScans     int
+	// onStartScan, if set, runs under s.mu when startScan succeeds.
+	onStartScan func()
+	// songFails makes song list requests fail.
+	songFails bool
 	// hold, unless nil, holds each album and song list until it closes,
 	// with the library as it was when the list was asked for; held counts
 	// the lists it holds. starHold, unless nil, holds each star request
@@ -207,6 +214,13 @@ func newScanServer(t *testing.T, lastScan time.Time, names ...string) *scanServe
 		page(w, albums, len(albums))
 	})
 	mux.HandleFunc("GET /api/song", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		fail := s.songFails
+		s.mu.Unlock()
+		if fail {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		_, songs := entries(false)
 		page(w, songs, len(songs))
 	})
@@ -217,6 +231,25 @@ func newScanServer(t *testing.T, lastScan time.Time, names ...string) *scanServe
 		if s.statusFails {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{
+			"status":     "ok",
+			"scanStatus": map[string]any{"scanning": s.scanning, "lastScan": s.lastScan.Format(time.RFC3339Nano)},
+		}})
+	})
+	mux.HandleFunc("GET /rest/startScan", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.startScans++
+		if s.startScanFails {
+			_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{
+				"status": "failed",
+				"error":  map[string]any{"code": 50, "message": "Not allowed"},
+			}})
+			return
+		}
+		if s.onStartScan != nil {
+			s.onStartScan()
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{
 			"status":     "ok",
@@ -426,5 +459,135 @@ func TestCheckWaitsForFavorite(t *testing.T) {
 	}
 	if !a.lib.Peek().Album(al.ID).Starred {
 		t.Error("the download undid the favorite")
+	}
+}
+
+// A manual refresh clears any prior error and downloads the library even
+// when the server's lastScan matches a.scanned. It does nothing without a
+// client or while reading or syncing.
+func TestRefreshLibraryBypassesLastScan(t *testing.T) {
+	s := newScanServer(t, firstScan, "A")
+	a := s.launch(t, true)
+	s.scan(false, firstScan, "A", "B")
+
+	// Guarded while reading or syncing.
+	a.libState.Set(libraryState{configured: true, reading: true})
+	a.refreshLibrary()
+	if s.downloaded() != 1 {
+		t.Fatalf("refreshLibrary ran while reading: %d downloads", s.downloaded())
+	}
+	a.libState.Set(libraryState{configured: true, syncing: true})
+	a.refreshLibrary()
+	if s.downloaded() != 1 {
+		t.Fatalf("refreshLibrary ran while syncing: %d downloads", s.downloaded())
+	}
+
+	// Clears a recorded error and downloads despite unchanged lastScan.
+	a.libState.Set(libraryState{configured: true, err: errors.New("stale error")})
+	a.refreshLibrary()
+	if st := a.libState.Peek(); !st.syncing || st.err != nil {
+		t.Fatalf("after refreshLibrary start: %+v, want syncing with nil err", st)
+	}
+	waitIdle(t, a)
+	if got := albumNames(a.lib.Peek().Albums); s.downloaded() != 2 || !slices.Equal(got, []string{"A", "B"}) {
+		t.Errorf("after manual refresh (%d downloads) the app shows %v, want [A B]", s.downloaded(), got)
+	}
+
+	// Guarded when no client is loaded.
+	a.client.Store(nil)
+	a.refreshLibrary()
+	if a.libState.Peek().syncing {
+		t.Error("refreshLibrary started without a client")
+	}
+}
+
+// A failed refresh while a cached library is shown queues an error toast,
+// while passive checkLibrary scan-status failures stay out of notices.
+func TestFailedRefreshShowsToastWithCache(t *testing.T) {
+	s := newScanServer(t, firstScan, "Cached")
+	a := s.launch(t, true)
+	tt := a.window(t)
+
+	// Passive checkLibrary failure on window focus does not toast.
+	s.mu.Lock()
+	s.statusFails = true
+	s.mu.Unlock()
+	check(t, a)
+	a.settle(tt)
+	if tt.HasText("Couldn’t refresh the library") || len(a.notices.Peek()) != 0 {
+		t.Errorf("passive checkLibrary failure queued a toast: %v", tt.Texts())
+	}
+
+	// Manual refresh failure while cached library is shown displays an error toast.
+	s.mu.Lock()
+	s.statusFails = false
+	s.songFails = true
+	s.mu.Unlock()
+	a.refreshLibrary()
+	waitIdle(t, a)
+	a.settle(tt)
+	if !tt.HasText("Couldn’t refresh the library") {
+		t.Errorf("failed refresh with cache did not show error toast: %v", tt.Texts())
+	}
+	if got := albumNames(a.lib.Peek().Albums); !slices.Equal(got, []string{"Cached"}) {
+		t.Errorf("cached library lost after failed refresh: %v", got)
+	}
+}
+
+// rescanLibrary invokes startScan and follows up with checkLibrary to pick
+// up the new scan; when startScan fails with a cached library shown, an
+// error toast is queued.
+func TestRescanLibraryStartsScanAndChecks(t *testing.T) {
+	s := newScanServer(t, firstScan, "A")
+	a := s.launch(t, true)
+	tt := a.window(t)
+
+	// Guarded while reading or syncing.
+	a.libState.Set(libraryState{configured: true, reading: true})
+	a.rescanLibrary()
+	a.libState.Set(libraryState{configured: true, syncing: true})
+	a.rescanLibrary()
+	a.libState.Set(libraryState{configured: true})
+	s.mu.Lock()
+	if s.startScans != 0 {
+		s.mu.Unlock()
+		t.Fatalf("rescanLibrary ran while reading/syncing: %d startScans", s.startScans)
+	}
+	s.onStartScan = func() {
+		s.scanning = false
+		s.lastScan = secondScan
+		s.names = []string{"A", "B"}
+	}
+	s.mu.Unlock()
+
+	a.rescanLibrary()
+	a.waitDrained(t, func() bool { return s.downloaded() == 2 && !a.checking && !a.libState.Peek().syncing })
+	if got := albumNames(a.lib.Peek().Albums); !slices.Equal(got, []string{"A", "B"}) {
+		t.Errorf("after rescanLibrary the app shows %v, want [A B]", got)
+	}
+
+	// Failed startScan with cached library queues an error toast.
+	s.mu.Lock()
+	s.startScanFails = true
+	s.mu.Unlock()
+	a.rescanLibrary()
+	a.waitDrained(t, func() bool {
+		s.mu.Lock()
+		n := s.startScans
+		s.mu.Unlock()
+		return n == 2 && tt.HasText("Couldn’t rescan the library")
+	})
+	if !tt.HasText("Not allowed") {
+		t.Errorf("rescan failure toast missing server reason: %v", tt.Texts())
+	}
+
+	// Guarded when client is nil.
+	a.client.Store(nil)
+	a.rescanLibrary()
+	s.mu.Lock()
+	n := s.startScans
+	s.mu.Unlock()
+	if n != 2 {
+		t.Errorf("rescanLibrary ran without a client: %d startScans", n)
 	}
 }

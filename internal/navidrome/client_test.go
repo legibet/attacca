@@ -207,3 +207,48 @@ func TestScanStatus(t *testing.T) {
 		t.Errorf("got %+v, want scanning since a last scan at %v", got, want)
 	}
 }
+
+// StartScan calls startScan, decodes scanStatus, and reports Subsonic and HTTP errors.
+func TestStartScan(t *testing.T) {
+	var mode string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/startScan" {
+			http.NotFound(w, r)
+			return
+		}
+		switch mode {
+		case "ok":
+			_, _ = w.Write([]byte(`{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome",` +
+				`"scanStatus":{"scanning":true,"count":42,"lastScan":"2026-11-19T21:04:05.123456789+01:00"}}}`))
+		case "subsonic-err":
+			_, _ = w.Write([]byte(`{"subsonic-response":{"status":"failed","error":{"code":50,"message":"Not authorized"}}}`))
+		case "http-err":
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, "u", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mode = "ok"
+	got, err := c.StartScan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 11, 19, 20, 4, 5, 123456789, time.UTC)
+	if !got.Scanning || !got.LastScan.Equal(want) {
+		t.Errorf("got %+v, want scanning with last scan at %v", got, want)
+	}
+
+	mode = "subsonic-err"
+	if _, err := c.StartScan(context.Background()); err == nil {
+		t.Error("Subsonic error response succeeded")
+	}
+
+	mode = "http-err"
+	if _, err := c.StartScan(context.Background()); err == nil {
+		t.Error("HTTP 503 response succeeded")
+	}
+}

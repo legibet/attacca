@@ -483,7 +483,7 @@ func (a *App) noLibrary() {
 		case st.syncing:
 			return libraryStage{stage: stageSyncing}
 		case st.err != nil:
-			return libraryStage{stage: stageFailed, err: st.err.Error()}
+			return libraryStage{stage: stageFailed, err: libraryError(st.err)}
 		}
 		return libraryStage{stage: stageNone}
 	}, func(st libraryStage) {
@@ -499,7 +499,18 @@ func (a *App) noLibrary() {
 		case stageSyncing:
 			message("Loading the library…", "")
 		case stageFailed:
-			message("Couldn’t load the library", st.err)
+			ui.Column().Style(messageLook, s.Gap(space4)).Children(func() {
+				ui.Column().Style(s.Align(s.Center), s.Gap(space1)).Children(func() {
+					typeBody.text("Couldn’t load the library").Style(s.TextColor(textSecondary))
+					if st.err != "" {
+						typeSecondary.text(st.err).Style(s.TextColor(textTertiary), s.TextAlign(s.Center), s.MaxWidth(messageWidth))
+					}
+				})
+				ui.Row().Style(s.Gap(space2)).Children(func() {
+					secondaryButton(nil, "Try again").OnClick(a.refreshLibrary)
+					secondaryButton(nil, "Open Settings").OnClick(a.openSettings)
+				})
+			})
 		default:
 			message("No library", "")
 		}

@@ -92,6 +92,17 @@ func (c *Client) ScanStatus(ctx context.Context) (ScanStatus, error) {
 	return out.ScanStatus, nil
 }
 
+// StartScan asks the server to scan its library and returns where the scan stands.
+func (c *Client) StartScan(ctx context.Context) (ScanStatus, error) {
+	var out struct {
+		ScanStatus ScanStatus `json:"scanStatus"`
+	}
+	if err := c.callSubsonic(ctx, "startScan", nil, &out); err != nil {
+		return ScanStatus{}, err
+	}
+	return out.ScanStatus, nil
+}
+
 // callSubsonic calls a Subsonic endpoint, checks the response status, and
 // decodes the fields of the response into out unless it is nil.
 func (c *Client) callSubsonic(ctx context.Context, endpoint string, params url.Values, out any) error {
