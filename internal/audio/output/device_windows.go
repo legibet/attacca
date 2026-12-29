@@ -160,8 +160,7 @@ type wsDevice struct {
 	ring     []float32 // the frames written and not yet given, queued from head
 	head     int64
 	queued   int64
-	written  int64
-	given    int64 // frames given to the client: written - queued
+	given    int64 // frames given to the client
 	heard    int64
 	stream   int64 // the client's stream index
 	runs     []run // the stretches given and not yet all heard
@@ -504,7 +503,6 @@ func (d *wsDevice) Write(p []float32) error {
 			d.ring[j], d.ring[j+1] = p[2*i], p[2*i+1]
 		}
 		d.queued += k
-		d.written += k
 		p = p[k*Channels:]
 		if d.queued == c && !d.started {
 			d.started = true
@@ -592,7 +590,7 @@ func (d *wsDevice) Flush() {
 
 // reset empties the device once the client has stopped.
 func (d *wsDevice) reset() {
-	d.head, d.queued, d.written, d.given, d.heard = 0, 0, 0, 0, 0
+	d.head, d.queued, d.given, d.heard = 0, 0, 0, 0
 	d.started, d.cut = false, false
 	d.fadeIn, d.fadeOut = d.ramp, 0
 	d.cond.Broadcast()
