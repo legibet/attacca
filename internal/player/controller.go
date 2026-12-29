@@ -3,7 +3,6 @@ package player
 import (
 	"math/rand/v2"
 	"net/http"
-	"reflect"
 	"sync"
 	"time"
 
@@ -162,7 +161,14 @@ type Controller struct {
 
 	stallGen int
 	tickGen  int
-	last     State // last State given to OnChange
+
+	// Cached immutable queue projections for queueRev; replaced on any
+	// queue revision change and never mutated in place once published.
+	queueRev     uint64
+	cachedRows   []Row
+	cachedSnap   Snapshot
+	last         State  // last State given to OnChange
+	lastQueueRev uint64 // queue revision of last
 }
 
 // loaded is a queue entry given to the engine, and the ID of that load.
@@ -198,9 +204,13 @@ func NewController(cfg Config) *Controller {
 		Events: func(ev audio.Event) { c.post(func() { c.handle(ev) }) },
 	})
 	c.anchor = Anchor{Time: time.Now()}
+	c.queueRev = c.queue.rev
+	c.cachedRows = c.queue.Rows()
+	c.cachedSnap = c.queue.Snapshot()
 	c.published = c.state()
 	c.last = c.published
-	c.snapshot = c.queue.Snapshot()
+	c.lastQueueRev = c.queueRev
+	c.snapshot = c.cachedSnap
 	go c.run()
 	return c
 }
@@ -473,13 +483,13 @@ func (c *Controller) status() Status {
 	}
 }
 
-// state builds a State from the controller's fields.
+// state builds a State from the controller's fields using the cached queue rows.
 func (c *Controller) state() State {
 	cur, _ := c.queue.Current()
 	return State{
 		Status:   c.status(),
 		Current:  cur,
-		Rows:     c.queue.Rows(),
+		Rows:     c.cachedRows,
 		Anchor:   c.anchor,
 		Duration: c.duration,
 		Output:   c.output,
@@ -493,18 +503,38 @@ func (c *Controller) state() State {
 
 // publish records the state and calls OnChange when it changed.
 func (c *Controller) publish() {
+	rev := c.queue.rev
+	if rev != c.queueRev {
+		c.queueRev = rev
+		c.cachedRows = c.queue.Rows()
+		c.cachedSnap = c.queue.Snapshot()
+	}
 	s := c.state()
-	snap := c.queue.Snapshot()
-	c.mu.Lock()
-	c.published, c.snapshot = s, snap
-	c.mu.Unlock()
-	if reflect.DeepEqual(s, c.last) {
+	if stateEqual(s, rev, c.last, c.lastQueueRev) {
 		return
 	}
+	c.mu.Lock()
+	c.published, c.snapshot = s, c.cachedSnap
+	c.mu.Unlock()
 	c.last = s
+	c.lastQueueRev = rev
 	if c.cfg.OnChange != nil {
 		c.cfg.OnChange(s)
 	}
+}
+
+func stateEqual(a State, aRev uint64, b State, bRev uint64) bool {
+	return aRev == bRev &&
+		a.Status == b.Status &&
+		a.Current == b.Current &&
+		a.Anchor == b.Anchor &&
+		a.Duration == b.Duration &&
+		a.Output == b.Output &&
+		a.Volume == b.Volume &&
+		a.Muted == b.Muted &&
+		a.Shuffle == b.Shuffle &&
+		a.Repeat == b.Repeat &&
+		a.Error == b.Error
 }
 
 func (c *Controller) report(due Due) {

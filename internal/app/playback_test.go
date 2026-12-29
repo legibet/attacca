@@ -190,3 +190,34 @@ func TestLibraryDuringRestoreDropsMissingTracks(t *testing.T) {
 		t.Errorf("restored %v", got)
 	}
 }
+
+func TestRowsEqual(t *testing.T) {
+	r1 := []player.Row{
+		{ID: 1, TrackID: "a", Current: true},
+		{ID: 2, TrackID: "b"},
+	}
+	r1Copy := slices.Clone(r1)
+	r2 := []player.Row{
+		{ID: 1, TrackID: "a"},
+		{ID: 2, TrackID: "b", Current: true},
+	}
+
+	tests := []struct {
+		name string
+		a, b []player.Row
+		want bool
+	}{
+		{"nil and empty", nil, []player.Row{}, true},
+		{"same backing slice", r1, r1, true},
+		{"different backing equal content", r1, r1Copy, true},
+		{"different content", r1, r2, false},
+		{"different length", r1, r1[:1], false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := rowsEqual(tt.a, tt.b); got != tt.want {
+				t.Errorf("rowsEqual = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

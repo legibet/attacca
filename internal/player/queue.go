@@ -107,6 +107,7 @@ type Queue struct {
 	shuffle  bool
 	repeat   Repeat
 	lastID   EntryID
+	rev      uint64 // monotonic revision incremented on every queue state change
 }
 
 // New returns an empty queue with shuffle and repeat off. rng supplies the
@@ -134,8 +135,9 @@ func (q *Queue) Repeat() Repeat { return q.repeat }
 
 // SetRepeat sets the repeat mode. An invalid mode is ignored.
 func (q *Queue) SetRepeat(r Repeat) {
-	if r.valid() {
+	if r.valid() && r != q.repeat {
 		q.repeat = r
+		q.rev++
 	}
 }
 
@@ -144,11 +146,15 @@ func (q *Queue) SetRepeat(r Repeat) {
 // old queue is kept, the up-next block included. Under shuffle the new play
 // order starts with the current entry. An empty list empties the queue.
 func (q *Queue) Replace(trackIDs []string, start int) {
+	if len(q.display) == 0 && len(trackIDs) == 0 {
+		return
+	}
 	q.tracks = map[EntryID]string{}
 	q.display = q.newEntries(trackIDs)
 	q.shuffled = nil
 	q.upNext = nil
 	q.current = 0
+	q.rev++
 	if len(q.display) == 0 {
 		return
 	}
@@ -165,6 +171,9 @@ func (q *Queue) Replace(trackIDs []string, start int) {
 // after the current entry in both orders, so a second PlayNext lands after the
 // first one's entries. On an empty queue it behaves like Add.
 func (q *Queue) PlayNext(trackIDs []string) {
+	if len(trackIDs) == 0 {
+		return
+	}
 	if q.current == 0 {
 		q.Add(trackIDs)
 		return
@@ -180,6 +189,7 @@ func (q *Queue) PlayNext(trackIDs []string) {
 	}
 	q.upNext = append(q.upNext, ids...)
 	q.settle()
+	q.rev++
 }
 
 // Add appends trackIDs to the end of the displayed order. Under shuffle they
@@ -187,6 +197,9 @@ func (q *Queue) PlayNext(trackIDs []string) {
 // themselves. On an empty queue the first added entry becomes
 // current, as with Replace(trackIDs, 0).
 func (q *Queue) Add(trackIDs []string) {
+	if len(trackIDs) == 0 {
+		return
+	}
 	if q.current == 0 {
 		q.Replace(trackIDs, 0)
 		return
@@ -198,6 +211,7 @@ func (q *Queue) Add(trackIDs []string) {
 		q.rng.Shuffle(len(added), func(i, j int) { added[i], added[j] = added[j], added[i] })
 		q.shuffled = append(q.shuffled, added...)
 	}
+	q.rev++
 }
 
 // SetShuffle turns shuffle on or off. Turning it on draws a new random play
@@ -214,6 +228,7 @@ func (q *Queue) SetShuffle(on bool) {
 	if on && q.current != 0 {
 		q.shuffled = q.shuffledFromCurrent()
 	}
+	q.rev++
 }
 
 // Peek returns the entry an automatic advance would make current, without
@@ -240,8 +255,12 @@ func (q *Queue) Peek() (Entry, bool) {
 // When the new current entry is in the up-next block, it leaves the block.
 func (q *Queue) Advance(t Trigger) (ended bool) {
 	id, ended := q.successor(t)
+	if id == q.current {
+		return ended
+	}
 	q.current = id
 	q.settle()
+	q.rev++
 	return ended
 }
 
@@ -253,15 +272,23 @@ func (q *Queue) Advance(t Trigger) (ended bool) {
 func (q *Queue) Previous() {
 	order := q.playOrder()
 	i := slices.Index(order, q.current)
+	var next EntryID
 	switch {
 	case i < 0:
 		return
 	case i > 0:
-		q.current = order[i-1]
+		next = order[i-1]
 	case q.repeat == RepeatAll:
-		q.current = order[len(order)-1]
+		next = order[len(order)-1]
+	default:
+		return
 	}
+	if next == q.current {
+		return
+	}
+	q.current = next
 	q.settle()
+	q.rev++
 }
 
 // Jump makes the entry id current and keeps the queue. The play order is not
@@ -270,11 +297,12 @@ func (q *Queue) Previous() {
 // block moves to directly after the new current entry. An unknown id does
 // nothing.
 func (q *Queue) Jump(id EntryID) {
-	if _, ok := q.tracks[id]; !ok {
+	if _, ok := q.tracks[id]; !ok || id == q.current {
 		return
 	}
 	q.current = id
 	q.settle()
+	q.rev++
 }
 
 // Remove removes the given entries; unknown IDs are ignored. When the current
@@ -311,6 +339,7 @@ func (q *Queue) Remove(ids ...EntryID) {
 		delete(q.tracks, id)
 	}
 	q.settle()
+	q.rev++
 }
 
 // Move moves the entry id to index to of the displayed order, clamped to the
@@ -343,6 +372,7 @@ func (q *Queue) Move(id EntryID, to int) {
 		}
 	}
 	q.settle()
+	q.rev++
 }
 
 // Clear empties the queue. Shuffle and repeat keep their modes.
@@ -400,9 +430,10 @@ func (q *Queue) Snapshot() Snapshot {
 func (q *Queue) Restore(s Snapshot) error {
 	err := q.restore(s)
 	if err != nil {
-		*q = Queue{rng: q.rng, tracks: map[EntryID]string{}, lastID: q.lastID}
+		*q = Queue{rng: q.rng, tracks: map[EntryID]string{}, lastID: q.lastID, rev: q.rev + 1}
 		return fmt.Errorf("player: restore queue: %w", err)
 	}
+	q.rev++
 	return nil
 }
 

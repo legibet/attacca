@@ -71,7 +71,7 @@ func newPlayback(lib *ui.Signal[*library.Library]) playback {
 		}
 		return l.Track(cur.TrackID)
 	})
-	p.rows = ui.NewMemoFunc(func() []player.Row { return p.state.Get().Rows }, slices.Equal)
+	p.rows = ui.NewMemoFunc(func() []player.Row { return p.state.Get().Rows }, rowsEqual)
 	p.anchor = ui.NewMemo(func() player.Anchor { return p.state.Get().Anchor })
 	p.volume = ui.NewMemo(func() int { return p.state.Get().Volume })
 	p.muted = ui.NewMemo(func() bool { return p.state.Get().Muted })
@@ -87,6 +87,19 @@ func newPlayback(lib *ui.Signal[*library.Library]) playback {
 	})
 	p.err = ui.NewMemo(func() string { return p.state.Get().Error })
 	return p
+}
+
+// rowsEqual compares two queue row slices in O(1) when they share the same
+// immutable backing array from player.Controller, falling back to slices.Equal
+// for distinct slices.
+func rowsEqual(a, b []player.Row) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 || &a[0] == &b[0] {
+		return true
+	}
+	return slices.Equal(a, b)
 }
 
 // startPlayer gives the app the controller that plays the streams of the

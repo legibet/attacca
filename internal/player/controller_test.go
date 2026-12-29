@@ -776,3 +776,194 @@ func count(s []string, v string) int {
 	}
 	return n
 }
+
+func TestControllerPublishCachesQueue(t *testing.T) {
+	var changes []State
+	c := NewController(Config{
+		StreamURL: func(string) string { return "" },
+		Rand:      rand.New(rand.NewPCG(1, 2)),
+		OnChange:  func(s State) { changes = append(changes, s) },
+	})
+	c.Close()
+
+	// Seed a queue and publish once.
+	c.queue.Replace([]string{"a", "b", "c", "d"}, 0)
+	c.queue.SetShuffle(true)
+	c.publish()
+	if len(changes) != 1 {
+		t.Fatalf("changes = %d after initial publish, want 1", len(changes))
+	}
+	baseRows := changes[0].Rows
+	if len(baseRows) != 4 {
+		t.Fatalf("len(Rows) = %d, want 4", len(baseRows))
+	}
+
+	// Unchanged publish must not notify OnChange and must allocate 0 bytes.
+	changes = nil
+	allocs := testing.AllocsPerRun(100, func() {
+		c.publish()
+	})
+	if len(changes) != 0 {
+		t.Fatalf("unchanged publish invoked OnChange %d times", len(changes))
+	}
+	if allocs != 0 {
+		t.Errorf("unchanged publish allocs = %v, want 0", allocs)
+	}
+
+	// Changing non-queue fields must invoke OnChange and reuse the cached Rows slice.
+	nonQueueUpdates := []struct {
+		name  string
+		apply func()
+		check func(State) bool
+	}{
+		{"Volume", func() { c.volume = 42 }, func(s State) bool { return s.Volume == 42 }},
+		{"Muted", func() { c.muted = true }, func(s State) bool { return s.Muted }},
+		{"Anchor", func() { c.anchor = Anchor{Time: time.Now(), Position: 5 * time.Second, Advancing: true} }, func(s State) bool { return s.Anchor.Position == 5*time.Second }},
+		{"Status", func() { c.cur = loaded{id: 1, entry: baseRows[0].Entry}; c.ready = true }, func(s State) bool { return s.Status == Playing }},
+		{"Output", func() { c.output = 48000 }, func(s State) bool { return s.Output == 48000 }},
+		{"Error", func() { c.errText = "network error" }, func(s State) bool { return s.Error == "network error" }},
+	}
+	for _, tc := range nonQueueUpdates {
+		changes = nil
+		tc.apply()
+		c.publish()
+		if len(changes) != 1 {
+			t.Fatalf("%s: OnChange called %d times, want 1", tc.name, len(changes))
+		}
+		got := changes[0]
+		if !tc.check(got) {
+			t.Errorf("%s: updated field not reflected in State %+v", tc.name, got)
+		}
+		if len(got.Rows) != len(baseRows) || &got.Rows[0] != &baseRows[0] {
+			t.Errorf("%s: Rows backing array changed on non-queue update", tc.name)
+		}
+	}
+
+	// Volume change publish must not allocate queue slices.
+	origOnChange := c.cfg.OnChange
+	c.cfg.OnChange = func(State) {}
+	vol := 50
+	volAllocs := testing.AllocsPerRun(100, func() {
+		vol = (vol + 1) % 100
+		c.volume = vol
+		c.publish()
+	})
+	c.cfg.OnChange = origOnChange
+	if volAllocs != 0 {
+		t.Errorf("volume change publish allocs = %v, want 0", volAllocs)
+	}
+
+	// Every Queue mutator must bump rev, emit fresh Rows, and update Session().Queue.
+	assertMutator := func(name string, mutate func()) {
+		t.Helper()
+		prevRev := c.queue.rev
+		prevRows := c.State().Rows
+		changes = nil
+		mutate()
+		if c.queue.rev <= prevRev {
+			t.Fatalf("%s: queue rev did not increment (%d -> %d)", name, prevRev, c.queue.rev)
+		}
+		c.publish()
+		if len(changes) != 1 {
+			t.Fatalf("%s: OnChange called %d times, want 1", name, len(changes))
+		}
+		gotRows := changes[0].Rows
+		if len(prevRows) > 0 && len(gotRows) > 0 && &prevRows[0] == &gotRows[0] {
+			t.Errorf("%s: Rows backing slice was not refreshed", name)
+		}
+		wantSnap, _ := json.Marshal(c.queue.Snapshot())
+		gotSnap, _ := json.Marshal(c.Session().Queue)
+		if string(gotSnap) != string(wantSnap) {
+			t.Errorf("%s: Session().Queue = %s, want %s", name, gotSnap, wantSnap)
+		}
+	}
+
+	c.queue.SetShuffle(false)
+	c.publish()
+
+	assertMutator("Replace", func() { c.queue.Replace([]string{"t1", "t2", "t3"}, 0) })
+	assertMutator("PlayNext", func() { c.queue.PlayNext([]string{"n1"}) })
+	assertMutator("Add", func() { c.queue.Add([]string{"t4"}) })
+	assertMutator("SetShuffle", func() { c.queue.SetShuffle(true) })
+	assertMutator("SetRepeat", func() { c.queue.SetRepeat(RepeatAll) })
+	assertMutator("Advance", func() { c.queue.Advance(Manual) })
+	assertMutator("Previous", func() { c.queue.Previous() })
+	assertMutator("Jump", func() {
+		rows := c.State().Rows
+		for _, r := range rows {
+			if !r.Current {
+				c.queue.Jump(r.ID)
+				return
+			}
+		}
+	})
+	assertMutator("Move", func() {
+		rows := c.State().Rows
+		c.queue.Move(rows[len(rows)-1].ID, 0)
+	})
+	assertMutator("Remove", func() {
+		rows := c.State().Rows
+		c.queue.Remove(rows[len(rows)-1].ID)
+	})
+	savedSnap := c.Session().Queue
+	assertMutator("Clear", func() { c.queue.Clear() })
+	assertMutator("Restore", func() {
+		if err := c.queue.Restore(savedSnap); err != nil {
+			t.Fatalf("Restore failed: %v", err)
+		}
+	})
+
+	// Failed Restore must still advance rev monotonically.
+	revBeforeErr := c.queue.rev
+	if err := c.queue.Restore(Snapshot{Repeat: 99}); err == nil {
+		t.Fatal("Restore accepted invalid snapshot")
+	}
+	if c.queue.rev <= revBeforeErr {
+		t.Errorf("failed Restore did not advance rev (%d -> %d)", revBeforeErr, c.queue.rev)
+	}
+}
+
+func BenchmarkControllerPublish(b *testing.B) {
+	for _, n := range []int{1_000, 5_000, 10_000} {
+		tracks := make([]string, n)
+		for i := range n {
+			tracks[i] = fmt.Sprintf("track-%d", i)
+		}
+
+		b.Run(fmt.Sprintf("unchanged/%d", n), func(b *testing.B) {
+			c := NewController(Config{
+				StreamURL: func(string) string { return "" },
+				Rand:      rand.New(rand.NewPCG(1, 2)),
+			})
+			c.Close()
+			c.queue.Replace(tracks, 0)
+			c.queue.SetShuffle(true)
+			c.publish()
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				c.publish()
+			}
+		})
+
+		b.Run(fmt.Sprintf("volume/%d", n), func(b *testing.B) {
+			c := NewController(Config{
+				StreamURL: func(string) string { return "" },
+				Rand:      rand.New(rand.NewPCG(1, 2)),
+				OnChange:  func(State) {},
+			})
+			c.Close()
+			c.queue.Replace(tracks, 0)
+			c.queue.SetShuffle(true)
+			c.publish()
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; b.Loop(); i++ {
+				c.volume = i % 101
+				c.publish()
+			}
+		})
+	}
+}
