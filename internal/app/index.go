@@ -2,7 +2,7 @@ package app
 
 import (
 	"cmp"
-	"reflect"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -151,14 +151,21 @@ type indexItem struct {
 	gap         bool // a blank line comes before it, as before a letter
 }
 
+// indexGeometry is the column layout derived from an index's available
+// width and the width of its largest album count.
+type indexGeometry struct {
+	cols                int
+	colW, nameW, countW float32
+}
+
 // indexMeasure is the entries of an index measured for its width: its
 // columns and the items they hold, in reading order.
 type indexMeasure struct {
-	query               indexQuery // what it lists
-	cols                int
-	colW, nameW, countW float32
-	items               []indexItem
-	keys                []string // the entries, in reading order
+	indexGeometry
+	query indexQuery // what it lists
+	shown []*library.Facet
+	items []indexItem
+	keys  []string // the entries, in reading order
 }
 
 // indexLayout is an index set in blocks of lines lines at most.
@@ -177,19 +184,66 @@ type indexBlock [][]indexItem
 // its longest column.
 func (l *indexLayout) blockHeight() float32 { return float32(l.lines) * indexLine }
 
-// measureIndex measures the entries shown of an index, as q lists them, in
-// columns as many as fit width DIPs.
-func measureIndex(c *ui.Context, shown []*library.Facet, q indexQuery, width float32) *indexMeasure {
-	m := &indexMeasure{query: q}
-	m.cols = max(1, int((width+indexColumnGap)/(indexColumnMin+indexColumnGap)))
-	m.colW = min(indexColumnMax, (width-float32(m.cols-1)*indexColumnGap)/float32(m.cols))
+// indexCountWidth returns the width in DIPs of the widest album count in shown.
+func indexCountWidth(c *ui.Context, shown []*library.Facet) float32 {
 	most := 0
 	for _, f := range shown {
 		most = max(most, len(f.Albums))
 	}
-	count := typeSecondary.tabularFigures()
-	m.countW = c.ShapeText(strconv.Itoa(most), count.style(""), 0).Width
-	m.nameW = m.colW - indexCountGap - m.countW
+	return c.ShapeText(strconv.Itoa(most), typeSecondary.tabularFigures().style(""), 0).Width
+}
+
+// indexGeometryFor computes column count and widths for an index area
+// width DIPs wide with countW DIPs reserved for album counts.
+func indexGeometryFor(width, countW float32) indexGeometry {
+	cols := max(1, int((width+indexColumnGap)/(indexColumnMin+indexColumnGap)))
+	colW := min(indexColumnMax, (width-float32(cols-1)*indexColumnGap)/float32(cols))
+	return indexGeometry{
+		cols:   cols,
+		colW:   colW,
+		countW: countW,
+		nameW:  colW - indexCountGap - countW,
+	}
+}
+
+// sameIndexMeasure reports whether x and y were measured from the same
+// geometry, query, and shown slice.
+func sameIndexMeasure(x, y *indexMeasure) bool {
+	if x == y {
+		return true
+	}
+	if x == nil || y == nil {
+		return false
+	}
+	return x.indexGeometry == y.indexGeometry &&
+		x.query == y.query &&
+		len(x.shown) == len(y.shown) &&
+		(len(x.shown) == 0 || &x.shown[0] == &y.shown[0])
+}
+
+// sameIndexLayout reports whether x and y share the same line budget and
+// measurement inputs.
+func sameIndexLayout(x, y *indexLayout) bool {
+	if x == y {
+		return true
+	}
+	if x == nil || y == nil {
+		return false
+	}
+	return x.lines == y.lines && sameIndexMeasure(x.indexMeasure, y.indexMeasure)
+}
+
+// measureIndex measures the entries shown of an index, as q lists them, for
+// the derived column geometry geom. widths caches each name's intrinsic
+// unwrapped width so names that fit on one line skip shaping on resize.
+func measureIndex(c *ui.Context, shown []*library.Facet, q indexQuery, geom indexGeometry, widths map[string]float32) *indexMeasure {
+	m := &indexMeasure{
+		indexGeometry: geom,
+		query:         q,
+		shown:         shown,
+		items:         make([]indexItem, 0, len(shown)),
+		keys:          make([]string, 0, len(shown)),
+	}
 
 	letter := ""
 	for _, f := range shown {
@@ -201,10 +255,30 @@ func measureIndex(c *ui.Context, shown []*library.Facet, q indexQuery, width flo
 		}
 		key := facetKey(f)
 		it := indexItem{key: key, first: f.Name, albums: len(f.Albums), at: len(m.keys), lines: 1}
-		if textLines(c, f.Name, m.nameW) > 1 {
-			it.first, it.rest = firstLine(c, f.Name, m.nameW)
-			if it.rest != "" {
-				it.lines += textLines(c, it.rest, m.nameW-indexRunoverIndent)
+		w, ok := widths[f.Name]
+		if !ok {
+			lay := c.ShapeText(f.Name, typeIndexName.style(f.Name), 0)
+			if len(lay.Lines) > 1 {
+				w = float32(math.Inf(1))
+			} else {
+				w = lay.Width
+			}
+			if widths != nil {
+				widths[f.Name] = w
+			}
+		}
+		if w > geom.nameW {
+			lay := c.ShapeText(f.Name, typeIndexName.style(f.Name), geom.nameW)
+			if len(lay.Lines) > 1 {
+				l0 := lay.Lines[0]
+				first := strings.TrimSpace(string(lay.Runes[l0.Start:l0.End]))
+				rest := strings.TrimSpace(string(lay.Runes[l0.End:]))
+				if first != "" {
+					it.first, it.rest = first, rest
+					if it.rest != "" {
+						it.lines += textLines(c, it.rest, geom.nameW-indexRunoverIndent)
+					}
+				}
 			}
 		}
 		m.items = append(m.items, it)
@@ -216,17 +290,6 @@ func measureIndex(c *ui.Context, shown []*library.Facet, q indexQuery, width flo
 // textLines returns how many lines a name takes width DIPs wide.
 func textLines(c *ui.Context, name string, width float32) int {
 	return max(1, len(c.ShapeText(name, typeIndexName.style(name), width).Lines))
-}
-
-// firstLine splits a name after the words that fit a line width DIPs
-// wide, at least one.
-func firstLine(c *ui.Context, name string, width float32) (first, rest string) {
-	words := strings.Fields(name)
-	n := 1
-	for n < len(words) && textLines(c, strings.Join(words[:n+1], " "), width) == 1 {
-		n++
-	}
-	return strings.Join(words[:n], " "), strings.Join(words[n:], " ")
 }
 
 // initial returns the letter an index files a name under: its first
@@ -407,15 +470,28 @@ type indexBlockRef struct {
 func (a *App) indexList(ix int, width *ui.Memo[float32]) *ui.ListElement[indexBlockRef, int] {
 	c := ui.Current()
 	p := &a.indexes[ix]
-	same := func(x, y *indexLayout) bool { return reflect.DeepEqual(x, y) }
+	countW := ui.NewMemo(func() float32 {
+		return indexCountWidth(c, p.shown.Get())
+	})
+	geom := ui.NewMemo(func() indexGeometry {
+		return indexGeometryFor(width.Get()-2*pagePadding, countW.Get())
+	})
+	// widths caches each facet name's unwrapped width for the current library
+	// snapshot of this index; replacing p.all drops stale entries.
+	widths := ui.NewMemoFunc(func() map[string]float32 {
+		return make(map[string]float32, len(p.all.Get()))
+	}, func(_, _ map[string]float32) bool { return false })
 	measure := ui.NewMemoFunc(func() *indexMeasure {
 		q := indexQuery{p.sort.Get(), p.kind.Get(), p.text.Get()}
-		return measureIndex(c, p.shown.Get(), q, width.Get()-2*pagePadding)
-	}, func(x, y *indexMeasure) bool { return reflect.DeepEqual(x, y) })
-	layout := ui.NewMemoFunc(func() *indexLayout {
+		return measureIndex(c, p.shown.Get(), q, geom.Get(), widths.Get())
+	}, sameIndexMeasure)
+	lines := ui.NewMemo(func() int {
 		area := c.Size().Get().Height - topBarHeight - playerBarHeight - 2*pagePadding
-		return layoutIndex(measure.Get(), max(indexMinLines, int(area/indexLine)))
-	}, same)
+		return max(indexMinLines, int(area/indexLine))
+	})
+	layout := ui.NewMemoFunc(func() *indexLayout {
+		return layoutIndex(measure.Get(), lines.Get())
+	}, sameIndexLayout)
 	blocks := ui.NewMemoFunc(func() []indexBlockRef {
 		l := layout.Get()
 		refs := make([]indexBlockRef, len(l.blocks))
@@ -536,7 +612,7 @@ func (a *App) indexList(ix int, width *ui.Memo[float32]) *ui.ListElement[indexBl
 				}
 			}
 		}
-	}, same)
+	}, sameIndexLayout)
 	// The place is read from the block at the top as it shows, as the
 	// scroll offset counts the blocks above it as the list estimates them.
 	ui.Watch(scroll.Y, func(_, _ float32) {

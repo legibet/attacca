@@ -411,3 +411,116 @@ func TestIndexResizeKeepsFocus(t *testing.T) {
 		}
 	}
 }
+
+// Long Latin and CJK names split into a first line that fits nameW and an
+// indented remainder whose line count matches shaping at nameW - indexRunoverIndent.
+func TestMeasureIndexWrap(t *testing.T) {
+	var ctx *ui.Context
+	tt := newTester(t, func() { ctx = ui.Current() }, windowWidth, windowHeight, ui.TesterOptions{})
+	_ = tt
+
+	facets := []*library.Facet{
+		{Name: "Short Name", SortName: "Short Name", Albums: make([]*library.Album, 1)},
+		{Name: "Orchestre Révolutionnaire et Romantique and Monteverdi Choir", SortName: "Orchestre", Albums: make([]*library.Album, 12)},
+		{Name: "维也纳爱乐乐团交响音乐会纪念全集录音室典藏版本", SortName: "维也纳", Albums: make([]*library.Album, 3)},
+	}
+	countW := indexCountWidth(ctx, facets)
+	geom := indexGeometryFor(indexColumnMin, countW)
+	widths := make(map[string]float32, len(facets))
+
+	m := measureIndex(ctx, facets, indexQuery{sort: indexByAlbums}, geom, widths)
+	if len(m.items) != len(facets) {
+		t.Fatalf("got %d items, want %d", len(m.items), len(facets))
+	}
+
+	// Short name stays on one line.
+	if it := m.items[0]; it.first != facets[0].Name || it.rest != "" || it.lines != 1 {
+		t.Errorf("short name = %+v, want single line", it)
+	}
+
+	// Long Latin and CJK names split cleanly into first + rest with matching line counts.
+	for _, i := range []int{1, 2} {
+		it := m.items[i]
+		if it.first == "" || it.rest == "" {
+			t.Fatalf("item %d (%q) did not split: first=%q rest=%q", i, facets[i].Name, it.first, it.rest)
+		}
+		if got := textLines(ctx, it.first, geom.nameW); got != 1 {
+			t.Errorf("item %d first line %q takes %d lines at %v DIPs", i, it.first, got, geom.nameW)
+		}
+		wantLines := 1 + textLines(ctx, it.rest, geom.nameW-indexRunoverIndent)
+		if it.lines != wantLines {
+			t.Errorf("item %d lines = %d, want %d", i, it.lines, wantLines)
+		}
+		strip := func(s string) string { return strings.Join(strings.Fields(s), "") }
+		if got, want := strip(it.first+it.rest), strip(facets[i].Name); got != want {
+			t.Errorf("item %d rejoined %q != %q", i, got, want)
+		}
+	}
+
+	// Re-measuring at a wider nameW that fits Short Name should not shape Short Name again.
+	before := ctx.TextSystem().LayoutsMade()
+	wider := indexGeometryFor(indexColumnMax, countW)
+	measureIndex(ctx, facets[:1], indexQuery{sort: indexByAlbums}, wider, widths)
+	if got := ctx.TextSystem().LayoutsMade() - before; got != 0 {
+		t.Errorf("short name shaped %d new layouts on resize, want 0", got)
+	}
+}
+
+// Resizing across widths where column width remains clamped at indexColumnMax
+// does not invoke text shaping.
+func TestIndexResizeClampedSkipsShaping(t *testing.T) {
+	a, tt := labelsWindow(t, 400)
+	a.toggleQueue()
+	// With default sidebar (216), queue (320), and padding (2*32), window widths
+	// 1280..1310 give content widths 680..710 -> 2 columns clamped at indexColumnMax (320).
+	tt.Resize(1280, windowHeight)
+	a.settle(tt)
+
+	before := a.ctx.TextSystem().LayoutsMade()
+	for _, w := range []float32{1290, 1300, 1310} {
+		tt.Resize(w, windowHeight)
+		a.settle(tt)
+	}
+	if got := a.ctx.TextSystem().LayoutsMade() - before; got != 0 {
+		t.Errorf("clamped-width resizes shaped %d new layouts, want 0", got)
+	}
+}
+
+// BenchmarkMeasureIndex measures warm-cache resize measurement across changing
+// column widths for 500 and 1,500 facets.
+func BenchmarkMeasureIndex(b *testing.B) {
+	for _, n := range []int{500, 1500} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			var ctx *ui.Context
+			tt := ui.NewTesterWith(func() { ctx = ui.Current() }, windowWidth, windowHeight, ui.TesterOptions{Now: testEpoch})
+			defer tt.Close()
+
+			facets := make([]*library.Facet, n)
+			album := []*library.Album{{}}
+			for i := range facets {
+				name := fmt.Sprintf("Performer %04d", i)
+				if i%10 == 0 {
+					name = fmt.Sprintf("Royal Concertgebouw Philharmonic Chamber Orchestra %04d", i)
+				}
+				facets[i] = &library.Facet{Name: name, SortName: name, Albums: album}
+			}
+			q := indexQuery{sort: indexByName}
+			countW := indexCountWidth(ctx, facets)
+			geoms := []indexGeometry{
+				indexGeometryFor(750, countW),
+				indexGeometryFor(780, countW),
+				indexGeometryFor(810, countW),
+				indexGeometryFor(840, countW),
+			}
+			widths := make(map[string]float32, n)
+			// Warm unwrapped width cache as on initial page open.
+			measureIndex(ctx, facets, q, geoms[0], widths)
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				measureIndex(ctx, facets, q, geoms[i%len(geoms)], widths)
+			}
+		})
+	}
+}
