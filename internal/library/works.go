@@ -157,7 +157,7 @@ func performerKind(subRole string) Kind {
 }
 
 // groupWorks partitions tracks, which are in album order, into work groups
-// and sets each track's Movement.
+// and sets each track's Group and Movement.
 func groupWorks(tracks []*Track) []*WorkGroup {
 	var groups []*WorkGroup
 	multiDisc := len(tracks) > 0 && tracks[0].Disc != tracks[len(tracks)-1].Disc
@@ -169,6 +169,7 @@ func groupWorks(tracks []*Track) []*WorkGroup {
 			g = &WorkGroup{Work: t.Work, NewDisc: i == 0 && multiDisc || i > 0 && t.Disc != tracks[i-1].Disc}
 			groups = append(groups, g)
 		}
+		t.Group = g
 		g.Tracks = append(g.Tracks, t)
 		g.Duration += t.Duration
 		g.Recorded = g.Recorded.add(t.Recorded.From).add(t.Recorded.To)

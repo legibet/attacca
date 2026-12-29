@@ -3,7 +3,7 @@ package player
 import (
 	"math/rand/v2"
 	"net/http"
-	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -160,9 +160,11 @@ type Controller struct {
 	resume   time.Duration // where the current entry starts when nothing is loaded
 	errText  string
 
-	stallGen int
-	tickGen  int
-	last     State // last State given to OnChange
+	stallGen    int
+	tickGen     int
+	last        State  // last State given to OnChange
+	lastRev     uint64 // c.queue.rev of c.snapshot
+	lastRowsRev uint64 // c.queue.rowsRev of c.last.Rows
 }
 
 // loaded is a queue entry given to the engine, and the ID of that load.
@@ -198,9 +200,11 @@ func NewController(cfg Config) *Controller {
 		Events: func(ev audio.Event) { c.post(func() { c.handle(ev) }) },
 	})
 	c.anchor = Anchor{Time: time.Now()}
-	c.published = c.state()
+	c.published = c.state(c.queue.Rows())
 	c.last = c.published
 	c.snapshot = c.queue.Snapshot()
+	c.lastRev = c.queue.rev
+	c.lastRowsRev = c.queue.rowsRev
 	go c.run()
 	return c
 }
@@ -473,13 +477,13 @@ func (c *Controller) status() Status {
 	}
 }
 
-// state builds a State from the controller's fields.
-func (c *Controller) state() State {
+// state builds a State from the controller's fields, reusing rows.
+func (c *Controller) state(rows []Row) State {
 	cur, _ := c.queue.Current()
 	return State{
 		Status:   c.status(),
 		Current:  cur,
-		Rows:     c.queue.Rows(),
+		Rows:     rows,
 		Anchor:   c.anchor,
 		Duration: c.duration,
 		Output:   c.output,
@@ -491,14 +495,44 @@ func (c *Controller) state() State {
 	}
 }
 
+func stateScalarsEqual(a, b State) bool {
+	return a.Status == b.Status &&
+		a.Current == b.Current &&
+		a.Anchor == b.Anchor &&
+		a.Duration == b.Duration &&
+		a.Output == b.Output &&
+		a.Volume == b.Volume &&
+		a.Muted == b.Muted &&
+		a.Shuffle == b.Shuffle &&
+		a.Repeat == b.Repeat &&
+		a.Error == b.Error
+}
+
 // publish records the state and calls OnChange when it changed.
 func (c *Controller) publish() {
-	s := c.state()
-	snap := c.queue.Snapshot()
+	rowsChanged := c.queue.rowsRev != c.lastRowsRev
+	queueChanged := c.queue.rev != c.lastRev
+	s := c.state(c.last.Rows)
+	scalarsChanged := !stateScalarsEqual(s, c.last)
+	if !rowsChanged && !queueChanged && !scalarsChanged {
+		return
+	}
+	if rowsChanged {
+		s.Rows = c.queue.Rows()
+		c.lastRowsRev = c.queue.rowsRev
+	}
+	var snap Snapshot
+	if queueChanged {
+		snap = c.queue.Snapshot()
+		c.lastRev = c.queue.rev
+	}
 	c.mu.Lock()
-	c.published, c.snapshot = s, snap
+	c.published = s
+	if queueChanged {
+		c.snapshot = snap
+	}
 	c.mu.Unlock()
-	if reflect.DeepEqual(s, c.last) {
+	if !scalarsChanged && (!rowsChanged || slices.Equal(s.Rows, c.last.Rows)) {
 		return
 	}
 	c.last = s

@@ -71,7 +71,9 @@ func newPlayback(lib *ui.Signal[*library.Library]) playback {
 		}
 		return l.Track(cur.TrackID)
 	})
-	p.rows = ui.NewMemoFunc(func() []player.Row { return p.state.Get().Rows }, slices.Equal)
+	p.rows = ui.NewMemoFunc(func() []player.Row { return p.state.Get().Rows }, func(a, b []player.Row) bool {
+		return slices.EqualFunc(a, b, func(x, y player.Row) bool { return x.Entry == y.Entry })
+	})
 	p.anchor = ui.NewMemo(func() player.Anchor { return p.state.Get().Anchor })
 	p.volume = ui.NewMemo(func() int { return p.state.Get().Volume })
 	p.muted = ui.NewMemo(func() bool { return p.state.Get().Muted })

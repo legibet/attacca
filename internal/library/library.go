@@ -192,6 +192,8 @@ type Cover struct {
 type Track struct {
 	ID    string
 	Album *Album
+	// Group is the work group of the album that contains the track.
+	Group *WorkGroup
 	// Title is the full tagged title.
 	Title string
 	// Work is the work tag, or "".

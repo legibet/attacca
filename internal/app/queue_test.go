@@ -1,12 +1,15 @@
 package app
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/legibet/attacca/internal/library"
+	"github.com/legibet/attacca/internal/navidrome"
 	"github.com/legibet/attacca/internal/player"
 )
 
@@ -341,5 +344,102 @@ func TestQueueMenu(t *testing.T) {
 	a.waitState(t, func(s player.State) bool { return len(s.Rows) == 1 })
 	if got := a.queuedTracks(); !slices.Equal(got, []string{"al1-0"}) {
 		t.Errorf("queue %v after removing Notturno", got)
+	}
+}
+
+// Advancing tracks updates a.play.current without invalidating a.play.rows
+// (or recomputing queueItems), while structural queue edits do invalidate it.
+func TestQueueAdvanceReusesRows(t *testing.T) {
+	a, tt := queueApp(t, "a-1", "a-2", "a-3", "a-4")
+	var builds int
+	items := ui.NewMemoFunc(func() []queueItem {
+		builds++
+		return queueItems(a.lib.Get(), a.play.rows.Get())
+	}, slices.Equal)
+	if len(items.Get()) != 4 || builds != 1 {
+		t.Fatalf("initial items=%d builds=%d, want 4 and 1", len(items.Get()), builds)
+	}
+
+	a.player.Next()
+	a.waitState(t, func(s player.State) bool { return s.Current.TrackID == "a-2" })
+	a.settle(tt)
+	_ = items.Get()
+	if got := a.play.current.Peek().TrackID; got != "a-2" {
+		t.Fatalf("current = %q, want a-2", got)
+	}
+	if builds != 1 {
+		t.Errorf("queueItems recomputed on Next: builds = %d, want 1", builds)
+	}
+
+	a.player.Next()
+	a.waitState(t, func(s player.State) bool { return s.Current.TrackID == "a-3" })
+	a.settle(tt)
+	_ = items.Get()
+	if builds != 1 {
+		t.Errorf("queueItems recomputed on second Next: builds = %d, want 1", builds)
+	}
+
+	// Structural edit (Remove) must recompute queueItems.
+	a.player.Remove(a.play.state.Peek().Rows[3].ID)
+	a.waitState(t, func(s player.State) bool { return len(s.Rows) == 3 })
+	a.settle(tt)
+	if got := len(items.Get()); got != 3 || builds != 2 {
+		t.Errorf("after Remove: items=%d builds=%d, want 3 and 2", got, builds)
+	}
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Errorf("untracked signal reads: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Errorf("static effects: %v", got)
+	}
+}
+
+func BenchmarkQueueItemsBoxSet(b *testing.B) {
+	for _, n := range []int{100, 300, 500} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			albums := []navidrome.Album{{
+				ID:   "box",
+				Name: "Complete Works Box Set",
+				Participants: navidrome.Participants{
+					"albumartist": {{ID: "ar1", Name: "Orchestra"}},
+				},
+			}}
+			songs := make([]navidrome.Song, n)
+			rows := make([]player.Row, n)
+			for i := range n {
+				work := fmt.Sprintf("Symphony No. %d", i/4+1)
+				mvmt := fmt.Sprintf("Movement %d", i%4+1)
+				id := fmt.Sprintf("box-%04d", i+1)
+				songs[i] = navidrome.Song{
+					ID:          id,
+					AlbumID:     "box",
+					Title:       work + ": " + mvmt,
+					DiscNumber:  i/20 + 1,
+					TrackNumber: i%20 + 1,
+					Duration:    300,
+					Suffix:      "flac",
+					Tags:        navidrome.Tags{"work": {work}},
+					Participants: navidrome.Participants{
+						"composer": {{ID: "c1", Name: "Joseph Haydn"}},
+					},
+				}
+				rows[i] = player.Row{
+					ID:      player.EntryID(i + 1),
+					TrackID: id,
+					Current: i == 0,
+				}
+			}
+			lib := library.New(albums, songs, nil)
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			var sink []queueItem
+			for b.Loop() {
+				sink = queueItems(lib, rows)
+			}
+			if len(sink) != n {
+				b.Fatalf("len(queueItems) = %d, want %d", len(sink), n)
+			}
+		})
 	}
 }

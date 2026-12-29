@@ -56,6 +56,7 @@ func queueItems(lib *library.Library, rows []player.Row) []queueItem {
 	}
 	items := make([]queueItem, len(rows))
 	var prev *library.Track
+	var prevGroup *library.WorkGroup
 	for i, r := range rows {
 		it := queueItem{id: r.ID, trackID: r.TrackID}
 		t := lib.Track(r.TrackID)
@@ -65,7 +66,7 @@ func queueItems(lib *library.Library, rows []player.Row) []queueItem {
 			continue
 		}
 		albumStart := prev == nil || prev.Album != t.Album
-		g, prevGroup := workGroup(t), workGroup(prev)
+		g := workGroup(t)
 		// A heading and the first entry of an album name the composers; a
 		// single piece otherwise names them when they differ from those of
 		// the entry above.
@@ -92,7 +93,7 @@ func queueItems(lib *library.Library, rows []player.Row) []queueItem {
 		}
 		it.duration = t.Duration
 		items[i] = it
-		prev = t
+		prev, prevGroup = t, g
 	}
 	return items
 }
@@ -100,15 +101,10 @@ func queueItems(lib *library.Library, rows []player.Row) []queueItem {
 // workGroup returns the work of several tracks that t belongs to on its
 // album, nil for a single piece, a track without a work, or no track.
 func workGroup(t *library.Track) *library.WorkGroup {
-	if t == nil {
+	if t == nil || t.Group == nil || t.Group.Single() {
 		return nil
 	}
-	for _, g := range t.Album.Groups {
-		if !g.Single() && slices.Contains(g.Tracks, t) {
-			return g
-		}
-	}
-	return nil
+	return t.Group
 }
 
 // queuePanel builds the panel while it is open: its header over the

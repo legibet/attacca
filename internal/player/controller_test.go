@@ -776,3 +776,119 @@ func count(s []string, v string) int {
 	}
 	return n
 }
+
+func TestQueueRevisions(t *testing.T) {
+	q := New(rand.New(rand.NewPCG(1, 2)))
+	check := func(op string, wantRev, wantRowsRev bool, fn func()) {
+		t.Helper()
+		rev, rowsRev := q.rev, q.rowsRev
+		fn()
+		if got := q.rev > rev; got != wantRev {
+			t.Errorf("%s: rev bumped = %v, want %v (%d -> %d)", op, got, wantRev, rev, q.rev)
+		}
+		if got := q.rowsRev > rowsRev; got != wantRowsRev {
+			t.Errorf("%s: rowsRev bumped = %v, want %v (%d -> %d)", op, got, wantRowsRev, rowsRev, q.rowsRev)
+		}
+	}
+
+	check("Replace", true, true, func() { q.Replace([]string{"a", "b", "c"}, 0) })
+	check("Add empty", false, false, func() { q.Add(nil) })
+	check("Add", true, true, func() { q.Add([]string{"d"}) })
+	check("PlayNext empty", false, false, func() { q.PlayNext(nil) })
+	check("PlayNext", true, true, func() { q.PlayNext([]string{"x"}) })
+	check("SetShuffle on", true, false, func() { q.SetShuffle(true) })
+	check("SetShuffle same", false, false, func() { q.SetShuffle(true) })
+	check("SetRepeat all", true, false, func() { q.SetRepeat(RepeatAll) })
+	check("SetRepeat same", false, false, func() { q.SetRepeat(RepeatAll) })
+	check("SetRepeat invalid", false, false, func() { q.SetRepeat(Repeat(99)) })
+	check("Advance", true, true, func() { q.Advance(Manual) })
+	check("Previous", true, true, func() { q.Previous() })
+	check("Jump unknown", false, false, func() { q.Jump(9999) })
+	rows := q.Rows()
+	check("Jump", true, true, func() { q.Jump(rows[len(rows)-1].ID) })
+	check("Move unknown", false, false, func() { q.Move(9999, 0) })
+	check("Move", true, true, func() { q.Move(rows[len(rows)-1].ID, 0) })
+	check("Remove unknown", false, false, func() { q.Remove(9999) })
+	check("Remove", true, true, func() { q.Remove(rows[0].ID) })
+
+	snap := q.Snapshot()
+	check("Clear", true, true, func() { q.Clear() })
+	check("Restore valid", true, true, func() {
+		if err := q.Restore(snap); err != nil {
+			t.Fatalf("Restore: %v", err)
+		}
+	})
+	check("Restore invalid", true, true, func() {
+		if err := q.Restore(Snapshot{Current: 9999}); err == nil {
+			t.Fatal("Restore accepted invalid snapshot")
+		}
+	})
+}
+
+func TestControllerPublishNoOpTick(t *testing.T) {
+	tracks := make([]string, 500)
+	for i := range tracks {
+		tracks[i] = fmt.Sprintf("track-%03d", i)
+	}
+	var changes int
+	c := NewController(Config{
+		StreamURL: func(string) string { return "" },
+		OnChange:  func(State) { changes++ },
+	})
+	c.Add(tracks)
+	waitFor(t, func() bool { return len(c.State().Rows) == len(tracks) })
+	c.SetShuffle(true)
+	waitFor(t, func() bool { return c.State().Shuffle })
+	c.SetRepeat(RepeatAll)
+	waitFor(t, func() bool { return c.State().Repeat == RepeatAll })
+	c.Close()
+
+	// Verify Session and State reflect the latest queue mutations.
+	sess := c.Session()
+	if len(sess.Queue.Entries) != len(tracks) || !sess.Queue.Shuffle || sess.Queue.Repeat != RepeatAll {
+		t.Fatalf("Session out of sync: entries=%d shuffle=%v repeat=%v", len(sess.Queue.Entries), sess.Queue.Shuffle, sess.Queue.Repeat)
+	}
+
+	// No-op publish (as after a 1-second tick with no drift) must allocate 0 and skip OnChange.
+	before := changes
+	allocs := testing.AllocsPerRun(100, func() {
+		c.publish()
+	})
+	if allocs != 0 {
+		t.Errorf("no-op publish allocated %.2f times, want 0", allocs)
+	}
+	if changes != before {
+		t.Errorf("no-op publish triggered OnChange %d times, want 0", changes-before)
+	}
+}
+
+func BenchmarkControllerPublishNoOpTick(b *testing.B) {
+	for _, n := range []int{100, 500} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			tracks := make([]string, n)
+			for i := range tracks {
+				tracks[i] = fmt.Sprintf("track-%03d", i)
+			}
+			var changes int
+			c := NewController(Config{
+				StreamURL: func(string) string { return "" },
+				OnChange:  func(State) { changes++ },
+			})
+			c.Add(tracks)
+			for len(c.State().Rows) != n {
+				time.Sleep(time.Millisecond)
+			}
+			c.Close()
+			before := changes
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				c.publish()
+			}
+			if changes != before {
+				b.Fatalf("no-op publish triggered OnChange %d times", changes-before)
+			}
+		})
+	}
+}

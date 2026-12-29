@@ -468,8 +468,7 @@ func (a *App) nowPlayingText(width, height func() float32) ui.Element {
 // trackGroup returns the work group of t on its album: its work of
 // several tracks, or the group of t alone.
 func trackGroup(t *library.Track) *library.WorkGroup {
-	i := slices.IndexFunc(t.Album.Groups, func(g *library.WorkGroup) bool { return slices.Contains(g.Tracks, t) })
-	return t.Album.Groups[i]
+	return t.Group
 }
 
 // nowPlayingHeading heads the entry of the work g: the composers, each a

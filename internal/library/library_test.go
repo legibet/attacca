@@ -154,8 +154,16 @@ Lyric Pieces, Book I, Op. 12 / No. 4. Elves' Dance
 Lyric Pieces, Op. 71, No. 6 "Gone"
 `},
 	} {
-		if got := layout(l.Album(tc.album)); got != strings.TrimPrefix(tc.want, "\n") {
+		al := l.Album(tc.album)
+		if got := layout(al); got != strings.TrimPrefix(tc.want, "\n") {
 			t.Errorf("%s:\n got:\n%s\nwant:%s", tc.album, got, tc.want)
+		}
+		for _, g := range al.Groups {
+			for _, tr := range g.Tracks {
+				if tr.Group != g {
+					t.Errorf("%s: track %s Group = %p, want %p", tc.album, tr.ID, tr.Group, g)
+				}
+			}
 		}
 	}
 }
