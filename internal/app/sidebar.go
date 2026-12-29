@@ -105,7 +105,7 @@ func (a *App) sidebarEdge(width *ui.Memo[float32]) {
 	// coming back moves it only once the pointer is over it again.
 	var fromX, fromW float32
 	held, moved := false, false
-	ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Width(sidebarEdgeGrip),
+	ui.Box().KeepFocus().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Width(sidebarEdgeGrip),
 		s.Left(func() float32 { return width.Get() - sidebarEdgeGrip/2 }), s.Cursor(s.CursorResizeEW)).
 		OnPointer(func(ev ui.PointerEvent) {
 			switch ev.Kind {
@@ -119,13 +119,17 @@ func (a *App) sidebarEdge(width *ui.Memo[float32]) {
 				if !held || ev.Window.X == fromX && !moved {
 					return
 				}
-				moved = true
+				if !moved {
+					moved = true
+					a.sidebarDragging.Set(true)
+				}
 				cur := a.settings.current.Peek()
 				cur.SidebarWidth = fitSidebar(fromW+ev.Window.X-fromX, c.Size().Peek().Width)
 				a.settings.current.Set(cur)
 			case ui.PointerRelease:
 				if held = false; moved {
 					a.setSidebarWidth(a.settings.current.Peek().SidebarWidth)
+					a.sidebarDragging.Set(false)
 				}
 			}
 		})

@@ -518,6 +518,9 @@ var (
 	motionToast     = 180 * time.Millisecond
 	motionToastEase = ui.EaseOut
 	toastErrorTime  = 8 * time.Second
+	// indexResizeDelay coalesces continuous window-resize widths before
+	// re-measuring an index.
+	indexResizeDelay = 80 * time.Millisecond
 )
 
 // The transitions of controls, given with their style.

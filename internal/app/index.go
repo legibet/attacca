@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,6 +66,95 @@ type indexPage struct {
 	// top is where the visit shown leaves the index, where a fresh visit
 	// starts.
 	top indexPlace
+	// cache reuses shaped entry measurements across filter, sort and kind
+	// updates for the same library and column width.
+	cache indexMeasureCache
+}
+
+// indexMeasureCacheWidths bounds how many distinct column name widths an
+// index keeps cached at once.
+const indexMeasureCacheWidths = 8
+
+// indexFontKey identifies the text shaping environment that affects shaped
+// widths.
+type indexFontKey struct {
+	textSys  any
+	font     string
+	fontSize float32
+	locale   string
+}
+
+func indexFontKeyOf(c *ui.Context) indexFontKey {
+	t := c.Theme()
+	return indexFontKey{
+		textSys:  c.TextSystem(),
+		font:     t.Font,
+		fontSize: t.FontSize,
+		locale:   c.Locale(),
+	}
+}
+
+// indexMeasuredName is the cached wrapping split and line count of a facet
+// name at a specific column name width.
+type indexMeasuredName struct {
+	first, rest string
+	lines       int
+}
+
+type indexWidthCache struct {
+	nameW float32
+	names map[string]indexMeasuredName
+}
+
+// indexMeasureCache caches shaped count widths and per-name wrapping splits
+// across filter, sort, and kind changes on the main thread.
+type indexMeasureCache struct {
+	all     []*library.Facet
+	fontKey indexFontKey
+	counts  map[int]float32
+	buckets []indexWidthCache // MRU at the end, capped at indexMeasureCacheWidths
+}
+
+func sameFacetSlice(a, b []*library.Facet) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return len(a) == 0 || &a[0] == &b[0]
+}
+
+func (c *indexMeasureCache) sync(all []*library.Facet, fk indexFontKey) {
+	if c.fontKey != fk {
+		c.fontKey = fk
+		c.all = all
+		c.counts = nil
+		c.buckets = nil
+		return
+	}
+	if !sameFacetSlice(c.all, all) {
+		c.all = all
+		c.buckets = nil
+	}
+}
+
+func (c *indexMeasureCache) bucket(nameW float32, hint int) map[string]indexMeasuredName {
+	for i := range slices.Backward(c.buckets) {
+		if c.buckets[i].nameW == nameW {
+			if i != len(c.buckets)-1 {
+				b := c.buckets[i]
+				copy(c.buckets[i:], c.buckets[i+1:])
+				c.buckets[len(c.buckets)-1] = b
+			}
+			return c.buckets[len(c.buckets)-1].names
+		}
+	}
+	b := indexWidthCache{nameW: nameW, names: make(map[string]indexMeasuredName, hint)}
+	if len(c.buckets) >= indexMeasureCacheWidths {
+		copy(c.buckets, c.buckets[1:])
+		c.buckets[len(c.buckets)-1] = b
+	} else {
+		c.buckets = append(c.buckets, b)
+	}
+	return b.names
 }
 
 // indexPlace is where an index is scrolled: the first entry of the block
@@ -155,10 +243,28 @@ type indexItem struct {
 // columns and the items they hold, in reading order.
 type indexMeasure struct {
 	query               indexQuery // what it lists
+	shown               []*library.Facet
+	fontKey             indexFontKey
 	cols                int
 	colW, nameW, countW float32
 	items               []indexItem
 	keys                []string // the entries, in reading order
+}
+
+func sameIndexMeasure(x, y *indexMeasure) bool {
+	if x == y {
+		return true
+	}
+	if x == nil || y == nil {
+		return false
+	}
+	return x.query == y.query &&
+		x.fontKey == y.fontKey &&
+		x.cols == y.cols &&
+		x.colW == y.colW &&
+		x.nameW == y.nameW &&
+		x.countW == y.countW &&
+		sameFacetSlice(x.shown, y.shown)
 }
 
 // indexLayout is an index set in blocks of lines lines at most.
@@ -170,6 +276,16 @@ type indexLayout struct {
 	blockOf []int
 }
 
+func sameIndexLayout(x, y *indexLayout) bool {
+	if x == y {
+		return true
+	}
+	if x == nil || y == nil {
+		return false
+	}
+	return x.lines == y.lines && sameIndexMeasure(x.indexMeasure, y.indexMeasure)
+}
+
 // indexBlock is a block of an index: its columns, left to right.
 type indexBlock [][]indexItem
 
@@ -178,18 +294,45 @@ type indexBlock [][]indexItem
 func (l *indexLayout) blockHeight() float32 { return float32(l.lines) * indexLine }
 
 // measureIndex measures the entries shown of an index, as q lists them, in
-// columns as many as fit width DIPs.
-func measureIndex(c *ui.Context, shown []*library.Facet, q indexQuery, width float32) *indexMeasure {
-	m := &indexMeasure{query: q}
+// columns as many as fit width DIPs, reusing cached shaping measurements in
+// cache when non-nil.
+func measureIndex(c *ui.Context, cache *indexMeasureCache, all, shown []*library.Facet, q indexQuery, width float32) *indexMeasure {
+	fk := indexFontKeyOf(c)
+	m := &indexMeasure{
+		query:   q,
+		shown:   shown,
+		fontKey: fk,
+		items:   make([]indexItem, 0, len(shown)),
+		keys:    make([]string, 0, len(shown)),
+	}
 	m.cols = max(1, int((width+indexColumnGap)/(indexColumnMin+indexColumnGap)))
 	m.colW = min(indexColumnMax, (width-float32(m.cols-1)*indexColumnGap)/float32(m.cols))
 	most := 0
 	for _, f := range shown {
 		most = max(most, len(f.Albums))
 	}
-	count := typeSecondary.tabularFigures()
-	m.countW = c.ShapeText(strconv.Itoa(most), count.style(""), 0).Width
+	if cache != nil {
+		cache.sync(all, fk)
+		if w, ok := cache.counts[most]; ok {
+			m.countW = w
+		} else {
+			count := typeSecondary.tabularFigures()
+			m.countW = c.ShapeText(strconv.Itoa(most), count.style(""), 0).Width
+			if cache.counts == nil {
+				cache.counts = make(map[int]float32, 4)
+			}
+			cache.counts[most] = m.countW
+		}
+	} else {
+		count := typeSecondary.tabularFigures()
+		m.countW = c.ShapeText(strconv.Itoa(most), count.style(""), 0).Width
+	}
 	m.nameW = m.colW - indexCountGap - m.countW
+
+	var names map[string]indexMeasuredName
+	if cache != nil {
+		names = cache.bucket(m.nameW, len(shown))
+	}
 
 	letter := ""
 	for _, f := range shown {
@@ -200,17 +343,34 @@ func measureIndex(c *ui.Context, shown []*library.Facet, q indexQuery, width flo
 			}
 		}
 		key := facetKey(f)
-		it := indexItem{key: key, first: f.Name, albums: len(f.Albums), at: len(m.keys), lines: 1}
-		if textLines(c, f.Name, m.nameW) > 1 {
-			it.first, it.rest = firstLine(c, f.Name, m.nameW)
-			if it.rest != "" {
-				it.lines += textLines(c, it.rest, m.nameW-indexRunoverIndent)
+		it := indexItem{key: key, albums: len(f.Albums), at: len(m.keys)}
+		if names != nil {
+			if cached, ok := names[f.Name]; ok {
+				it.first, it.rest, it.lines = cached.first, cached.rest, cached.lines
+			} else {
+				measured := measureIndexName(c, f.Name, m.nameW)
+				names[f.Name] = measured
+				it.first, it.rest, it.lines = measured.first, measured.rest, measured.lines
 			}
+		} else {
+			measured := measureIndexName(c, f.Name, m.nameW)
+			it.first, it.rest, it.lines = measured.first, measured.rest, measured.lines
 		}
 		m.items = append(m.items, it)
 		m.keys = append(m.keys, key)
 	}
 	return m
+}
+
+func measureIndexName(c *ui.Context, name string, nameW float32) indexMeasuredName {
+	res := indexMeasuredName{first: name, lines: 1}
+	if textLines(c, name, nameW) > 1 {
+		res.first, res.rest = firstLine(c, name, nameW)
+		if res.rest != "" {
+			res.lines += textLines(c, res.rest, nameW-indexRunoverIndent)
+		}
+	}
+	return res
 }
 
 // textLines returns how many lines a name takes width DIPs wide.
@@ -222,11 +382,22 @@ func textLines(c *ui.Context, name string, width float32) int {
 // wide, at least one.
 func firstLine(c *ui.Context, name string, width float32) (first, rest string) {
 	words := strings.Fields(name)
-	n := 1
-	for n < len(words) && textLines(c, strings.Join(words[:n+1], " "), width) == 1 {
-		n++
+	if len(words) == 0 {
+		return "", ""
 	}
-	return strings.Join(words[:n], " "), strings.Join(words[n:], " ")
+	if len(words) == 1 {
+		return words[0], ""
+	}
+	lo, hi := 1, len(words)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if textLines(c, strings.Join(words[:mid], " "), width) == 1 {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return strings.Join(words[:lo], " "), strings.Join(words[lo:], " ")
 }
 
 // initial returns the letter an index files a name under: its first
@@ -260,18 +431,18 @@ func layoutIndex(m *indexMeasure, lines int) *indexLayout {
 // long, read down one column and then the next. The last block is
 // balanced: its columns are as short as hold what is left.
 func flowIndex(items []indexItem, cols, lines int) []indexBlock {
+	remaining := 0
+	for _, it := range items {
+		remaining += it.lines
+		if it.key == "" {
+			remaining++
+		}
+	}
 	var blocks []indexBlock
 	for len(items) > 0 {
-		total := 0
-		for _, it := range items {
-			total += it.lines
-			if it.key == "" {
-				total++
-			}
-		}
 		n := lines
-		if total < cols*lines {
-			n = max(1, (total+cols-1)/cols)
+		if remaining < cols*lines {
+			n = max(1, (remaining+cols-1)/cols)
 		}
 		block, used := fillColumns(items, cols, n)
 		for used < len(items) && n < lines {
@@ -279,6 +450,12 @@ func flowIndex(items []indexItem, cols, lines int) []indexBlock {
 			block, used = fillColumns(items, cols, n)
 		}
 		blocks = append(blocks, block)
+		for _, it := range items[:used] {
+			remaining -= it.lines
+			if it.key == "" {
+				remaining--
+			}
+		}
 		items = items[used:]
 	}
 	return blocks
@@ -407,15 +584,55 @@ type indexBlockRef struct {
 func (a *App) indexList(ix int, width *ui.Memo[float32]) *ui.ListElement[indexBlockRef, int] {
 	c := ui.Current()
 	p := &a.indexes[ix]
-	same := func(x, y *indexLayout) bool { return reflect.DeepEqual(x, y) }
+
+	// Coalesce continuous resize and sidebar-drag widths so intermediate
+	// frames do not re-shape the full index, committing the exact final
+	// width once the drag releases or the resize settles.
+	settledW := ui.NewSignal(width.Peek())
+	var cancelResize func()
+	ui.OnCleanup(func() {
+		if cancelResize != nil {
+			cancelResize()
+		}
+	})
+	type widthInput struct {
+		w        float32
+		dragging bool
+	}
+	ui.Watch(func() widthInput {
+		return widthInput{width.Get(), a.sidebarDragging.Get()}
+	}, func(cur, was widthInput) {
+		if cancelResize != nil {
+			cancelResize()
+			cancelResize = nil
+		}
+		if cur.dragging {
+			return
+		}
+		if cur.w == settledW.Peek() {
+			return
+		}
+		if was.dragging {
+			settledW.Set(cur.w)
+			return
+		}
+		cancelResize = c.After(indexResizeDelay, func() {
+			cancelResize = nil
+			settledW.Set(cur.w)
+		})
+	})
+
 	measure := ui.NewMemoFunc(func() *indexMeasure {
 		q := indexQuery{p.sort.Get(), p.kind.Get(), p.text.Get()}
-		return measureIndex(c, p.shown.Get(), q, width.Get()-2*pagePadding)
-	}, func(x, y *indexMeasure) bool { return reflect.DeepEqual(x, y) })
-	layout := ui.NewMemoFunc(func() *indexLayout {
+		return measureIndex(c, &p.cache, p.all.Get(), p.shown.Get(), q, settledW.Get()-2*pagePadding)
+	}, sameIndexMeasure)
+	blockLines := ui.NewMemo(func() int {
 		area := c.Size().Get().Height - topBarHeight - playerBarHeight - 2*pagePadding
-		return layoutIndex(measure.Get(), max(indexMinLines, int(area/indexLine)))
-	}, same)
+		return max(indexMinLines, int(area/indexLine))
+	})
+	layout := ui.NewMemoFunc(func() *indexLayout {
+		return layoutIndex(measure.Get(), blockLines.Get())
+	}, sameIndexLayout)
 	blocks := ui.NewMemoFunc(func() []indexBlockRef {
 		l := layout.Get()
 		refs := make([]indexBlockRef, len(l.blocks))
@@ -536,7 +753,7 @@ func (a *App) indexList(ix int, width *ui.Memo[float32]) *ui.ListElement[indexBl
 				}
 			}
 		}
-	}, same)
+	}, sameIndexLayout)
 	// The place is read from the block at the top as it shows, as the
 	// scroll offset counts the blocks above it as the list estimates them.
 	ui.Watch(scroll.Y, func(_, _ float32) {

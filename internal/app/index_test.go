@@ -3,8 +3,10 @@ package app
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -409,5 +411,359 @@ func TestIndexResizeKeepsFocus(t *testing.T) {
 		if r, ok := tt.Find("Label 398"); !ok || r.Y < topBarHeight || r.Y+r.H > size.Height-playerBarHeight {
 			t.Errorf("at %v, Label 398 shows at %v", size, r)
 		}
+	}
+}
+
+// flowIndexReference is the original remaining-lines rescan algorithm, kept
+// in tests to verify the O(N) implementation produces identical blocks.
+func flowIndexReference(items []indexItem, cols, lines int) []indexBlock {
+	var blocks []indexBlock
+	for len(items) > 0 {
+		total := 0
+		for _, it := range items {
+			total += it.lines
+			if it.key == "" {
+				total++
+			}
+		}
+		n := lines
+		if total < cols*lines {
+			n = max(1, (total+cols-1)/cols)
+		}
+		block, used := fillColumns(items, cols, n)
+		for used < len(items) && n < lines {
+			n++
+			block, used = fillColumns(items, cols, n)
+		}
+		blocks = append(blocks, block)
+		items = items[used:]
+	}
+	return blocks
+}
+
+func TestFlowIndexMatchesReference(t *testing.T) {
+	var items []indexItem
+	for i := range 200 {
+		if i%11 == 0 {
+			items = append(items, indexItem{letter: fmt.Sprintf("L%d", i/11), lines: 1})
+		}
+		items = append(items, indexItem{key: fmt.Sprintf("k%d", i), lines: 1 + i%4})
+	}
+	for _, n := range []int{0, 1, 7, 40, len(items)} {
+		sub := items[:n]
+		for _, cols := range []int{1, 2, 3, 5} {
+			for _, lines := range []int{3, 8, 15, 25} {
+				got := flowIndex(sub, cols, lines)
+				want := flowIndexReference(sub, cols, lines)
+				if len(got) != len(want) {
+					t.Fatalf("n=%d cols=%d lines=%d: got %d blocks, want %d", n, cols, lines, len(got), len(want))
+				}
+				for bi := range got {
+					if len(got[bi]) != len(want[bi]) {
+						t.Fatalf("n=%d cols=%d lines=%d block %d: got %d cols, want %d", n, cols, lines, bi, len(got[bi]), len(want[bi]))
+					}
+					for ci := range got[bi] {
+						if !slices.Equal(got[bi][ci], want[bi][ci]) {
+							t.Fatalf("n=%d cols=%d lines=%d block %d col %d differs:\ngot  %v\nwant %v", n, cols, lines, bi, ci, got[bi][ci], want[bi][ci])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func firstLineLinear(c *ui.Context, name string, width float32) (first, rest string) {
+	words := strings.Fields(name)
+	if len(words) == 0 {
+		return "", ""
+	}
+	n := 1
+	for n < len(words) && textLines(c, strings.Join(words[:n+1], " "), width) == 1 {
+		n++
+	}
+	return strings.Join(words[:n], " "), strings.Join(words[n:], " ")
+}
+
+func TestFirstLineBinarySearch(t *testing.T) {
+	var ctx *ui.Context
+	newTester(t, func() {
+		ctx = ui.Current()
+		ctx.SetThemes(lightTheme, darkTheme)
+	}, windowWidth, windowHeight, ui.TesterOptions{})
+
+	names := []string{
+		"",
+		"Bach",
+		"Supercalifragilisticexpialidocious",
+		"Karl Böhm",
+		"Ludwig van Beethoven",
+		"Wiener Philharmoniker",
+		"Orchestre Symphonique de Montréal",
+		"The Academy of Ancient Music and Choir of King's College Cambridge",
+		"Sinfonieorchester des Bayerischen Rundfunks und Chor des Bayerischen Rundfunks",
+		"a b c d e f g h i j k l m n o p q r s t u v w x y z",
+		"俞丽拿 小提琴 协奏曲 梁山伯与祝英台",
+	}
+	for _, w := range []float32{60, 120, 180, 240, 320} {
+		for _, name := range names {
+			gotFirst, gotRest := firstLine(ctx, name, w)
+			wantFirst, wantRest := firstLineLinear(ctx, name, w)
+			if gotFirst != wantFirst || gotRest != wantRest {
+				t.Errorf("firstLine(%q, %v) = (%q, %q), want (%q, %q)", name, w, gotFirst, gotRest, wantFirst, wantRest)
+			}
+		}
+	}
+}
+
+func benchmarkFacets(n int) []*library.Facet {
+	templates := []string{
+		"Ludwig van Beethoven",
+		"Johann Sebastian Bach",
+		"Wiener Philharmoniker",
+		"Berliner Philharmoniker",
+		"Orchestre Symphonique de Montréal",
+		"The Academy of Ancient Music and Choir of King's College Cambridge",
+		"Sinfonieorchester des Bayerischen Rundfunks",
+		"Karl Böhm",
+		"Emil Gilels",
+		"Claudio Abbado",
+	}
+	facets := make([]*library.Facet, n)
+	for i := range n {
+		name := fmt.Sprintf("%s %04d", templates[i%len(templates)], i)
+		albums := make([]*library.Album, 1+(i%12))
+		facets[i] = &library.Facet{
+			ID:       fmt.Sprintf("f%04d", i),
+			Name:     name,
+			SortName: name,
+			Albums:   albums,
+			Kinds:    library.Kind(1 << (i % 3)),
+		}
+	}
+	return facets
+}
+
+func TestIndexMeasureCacheReusesShaping(t *testing.T) {
+	var ctx *ui.Context
+	newTester(t, func() {
+		ctx = ui.Current()
+		ctx.SetThemes(lightTheme, darkTheme)
+	}, windowWidth, windowHeight, ui.TesterOptions{})
+
+	all := benchmarkFacets(50)
+	var cache indexMeasureCache
+	q := indexQuery{sort: indexByName}
+	const width = float32(960)
+
+	m1 := measureIndex(ctx, &cache, all, all, q, width)
+	if len(cache.buckets) != 1 {
+		t.Fatalf("got %d width buckets, want 1", len(cache.buckets))
+	}
+	if len(cache.buckets[0].names) != len(all) {
+		t.Fatalf("cached %d names, want %d", len(cache.buckets[0].names), len(all))
+	}
+
+	// Replace one cached entry with a sentinel to prove filter and sort at the
+	// same nameW reuse the cached measurement without invoking c.ShapeText.
+	target := all[0].Name
+	sentinel := indexMeasuredName{first: "CACHED_FIRST", rest: "CACHED_REST", lines: 7}
+	cache.buckets[0].names[target] = sentinel
+
+	// Filter subset keeping max album count identical (same countW and nameW).
+	filtered := []*library.Facet{all[0], all[11]}
+	mFiltered := measureIndex(ctx, &cache, all, filtered, indexQuery{sort: indexByName, text: "000"}, width)
+	if mFiltered.nameW != m1.nameW {
+		t.Fatalf("filtered nameW = %v, want %v", mFiltered.nameW, m1.nameW)
+	}
+	foundSentinel := false
+	for _, it := range mFiltered.items {
+		if it.key == facetKey(all[0]) {
+			foundSentinel = it.first == sentinel.first && it.rest == sentinel.rest && it.lines == sentinel.lines
+		}
+	}
+	if !foundSentinel {
+		t.Fatal("filter did not reuse cached measurement at the same nameW")
+	}
+
+	// Sort change at steady width reuses cached measurement.
+	mSorted := measureIndex(ctx, &cache, all, all, indexQuery{sort: indexByAlbums}, width)
+	if mSorted.items[0].first != sentinel.first || mSorted.items[0].lines != sentinel.lines {
+		t.Fatalf("sort change did not reuse cached measurement: got %+v", mSorted.items[0])
+	}
+
+	// Library refresh (new all slice) invalidates the measurement cache.
+	all2 := slices.Clone(all)
+	mRefreshed := measureIndex(ctx, &cache, all2, all2, q, width)
+	for _, it := range mRefreshed.items {
+		if it.key == facetKey(all2[0]) && it.first == sentinel.first {
+			t.Fatal("cache was not invalidated when all slice changed")
+		}
+	}
+
+	// Font key change invalidates both buckets and count widths.
+	cache.buckets[0].names[target] = sentinel
+	cache.fontKey.fontSize = -1
+	mFont := measureIndex(ctx, &cache, all2, all2, q, width)
+	for _, it := range mFont.items {
+		if it.key == facetKey(all2[0]) && it.first == sentinel.first {
+			t.Fatal("cache was not invalidated when fontKey changed")
+		}
+	}
+
+	// Cache bounds width buckets to indexMeasureCacheWidths.
+	for i := range indexMeasureCacheWidths + 4 {
+		measureIndex(ctx, &cache, all2, all2, q, width+float32(i*17))
+	}
+	if len(cache.buckets) != indexMeasureCacheWidths {
+		t.Fatalf("got %d width buckets after %d distinct widths, want %d", len(cache.buckets), indexMeasureCacheWidths+4, indexMeasureCacheWidths)
+	}
+}
+
+func TestIndexResizeAndSidebarDragCoalesce(t *testing.T) {
+	a, tt := labelsWindow(t, 400)
+	p := &a.indexes[ixLabels]
+	tabTo(t, tt, "Label 000")
+	press(tt, ui.KeyEnd, ui.KeyUp)
+	if !tt.Focused("Label 398") {
+		t.Fatal("expected Label 398 focused before resize")
+	}
+
+	// Window resize burst: intermediate widths coalesce and do not add cache
+	// buckets before indexResizeDelay elapses.
+	beforeResize := len(p.cache.buckets)
+	for _, w := range []float32{1320, 1360, 1400, 1440, 1500} {
+		tt.Resize(w, 900)
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if got := len(p.cache.buckets); got != beforeResize {
+		t.Fatalf("intermediate resizes added %d cache buckets before settle, want 0", got-beforeResize)
+	}
+	a.settle(tt)
+	if got := len(p.cache.buckets); got != beforeResize+1 {
+		t.Fatalf("settled resize added %d cache buckets, want 1", got-beforeResize)
+	}
+	wantResizeW := float32(1500) - sidebarDefaultWidth - 2*pagePadding
+	wantResizeCols := max(1, int((wantResizeW+indexColumnGap)/(indexColumnMin+indexColumnGap)))
+	wantResizeColW := min(indexColumnMax, (wantResizeW-float32(wantResizeCols-1)*indexColumnGap)/float32(wantResizeCols))
+	wantCountW := a.ctx.ShapeText("1", typeSecondary.tabularFigures().style(""), 0).Width
+	wantResizeNameW := wantResizeColW - indexCountGap - wantCountW
+	if got := p.cache.buckets[len(p.cache.buckets)-1].nameW; got != wantResizeNameW {
+		t.Fatalf("settled resize nameW = %v, want exact %v", got, wantResizeNameW)
+	}
+	if !tt.Focused("Label 398") {
+		t.Fatal("focus left Label 398 after coalesced window resize")
+	}
+
+	// Sidebar drag: visual sidebar moves immediately on each PointerMove, while
+	// index measurements coalesce until PointerRelease commits the exact width.
+	sidebarWidth := func() float32 {
+		t.Helper()
+		r, ok := tt.Find("Home")
+		if !ok {
+			t.Fatal("no Home in sidebar")
+		}
+		return r.X + r.W + space3
+	}
+	beforeDrag := len(p.cache.buckets)
+	tt.Press(ui.Point{X: sidebarDefaultWidth, Y: 300}, 0)
+	for _, dx := range []float32{10, 20, 30, 40, 50} {
+		x := sidebarDefaultWidth + dx
+		tt.MoveTo(ui.Point{X: x, Y: 300})
+		tt.Frame()
+		if w := sidebarWidth(); w != x {
+			t.Fatalf("sidebar visual width during drag = %v, want immediate %v", w, x)
+		}
+		if got := len(p.cache.buckets); got != beforeDrag {
+			t.Fatalf("sidebar drag at dx=%v measured intermediate width (%d buckets, was %d)", dx, got, beforeDrag)
+		}
+	}
+	finalSidebarW := float32(sidebarDefaultWidth + 50)
+	tt.Release(ui.Point{X: finalSidebarW, Y: 300})
+	tt.Frame()
+	if got := len(p.cache.buckets); got != beforeDrag+1 {
+		t.Fatalf("sidebar release added %d cache buckets, want 1", got-beforeDrag)
+	}
+	wantDragW := float32(1500) - finalSidebarW - 2*pagePadding
+	wantDragCols := max(1, int((wantDragW+indexColumnGap)/(indexColumnMin+indexColumnGap)))
+	wantDragColW := min(indexColumnMax, (wantDragW-float32(wantDragCols-1)*indexColumnGap)/float32(wantDragCols))
+	wantDragNameW := wantDragColW - indexCountGap - wantCountW
+	if got := p.cache.buckets[len(p.cache.buckets)-1].nameW; got != wantDragNameW {
+		t.Fatalf("settled drag nameW = %v, want exact %v", got, wantDragNameW)
+	}
+	if !tt.Focused("Label 398") {
+		t.Fatal("focus left Label 398 after sidebar drag")
+	}
+}
+
+func BenchmarkIndexMeasureAndLayout(b *testing.B) {
+	var ctx *ui.Context
+	tt := ui.NewTesterWith(func() {
+		ctx = ui.Current()
+		ctx.SetThemes(lightTheme, darkTheme)
+	}, windowWidth, windowHeight, ui.TesterOptions{Now: testEpoch})
+	b.Cleanup(tt.Close)
+
+	const width = float32(windowWidth - sidebarDefaultWidth - 2*pagePadding)
+	const lines = 24
+
+	for _, n := range []int{500, 2000, 5000} {
+		all := benchmarkFacets(n)
+		filtered := make([]*library.Facet, 0, n/4)
+		for i, f := range all {
+			if i%4 == 0 {
+				filtered = append(filtered, f)
+			}
+		}
+		// Keep the max album count in filtered so nameW matches the warm bucket.
+		filtered = append(filtered, all[11])
+
+		b.Run("N="+strconv.Itoa(n)+"/ColdWidth", func(b *testing.B) {
+			q := indexQuery{sort: indexByName}
+			b.ResetTimer()
+			for b.Loop() {
+				var cache indexMeasureCache
+				m := measureIndex(ctx, &cache, all, all, q, width)
+				_ = layoutIndex(m, lines)
+			}
+		})
+
+		b.Run("N="+strconv.Itoa(n)+"/FilterWarm", func(b *testing.B) {
+			var cache indexMeasureCache
+			_ = measureIndex(ctx, &cache, all, all, indexQuery{sort: indexByName}, width)
+			q := indexQuery{sort: indexByName, text: "beethoven"}
+			b.ResetTimer()
+			for b.Loop() {
+				m := measureIndex(ctx, &cache, all, filtered, q, width)
+				_ = layoutIndex(m, lines)
+			}
+		})
+
+		b.Run("N="+strconv.Itoa(n)+"/SortWarm", func(b *testing.B) {
+			var cache indexMeasureCache
+			_ = measureIndex(ctx, &cache, all, all, indexQuery{sort: indexByName}, width)
+			q := indexQuery{sort: indexByAlbums}
+			b.ResetTimer()
+			for b.Loop() {
+				m := measureIndex(ctx, &cache, all, all, q, width)
+				_ = layoutIndex(m, lines)
+			}
+		})
+
+		b.Run("N="+strconv.Itoa(n)+"/MemoEqual", func(b *testing.B) {
+			var cache indexMeasureCache
+			q := indexQuery{sort: indexByName}
+			m1 := measureIndex(ctx, &cache, all, all, q, width)
+			m2 := measureIndex(ctx, &cache, all, all, q, width)
+			l1 := layoutIndex(m1, lines)
+			l2 := layoutIndex(m2, lines)
+			b.ResetTimer()
+			for b.Loop() {
+				if !sameIndexMeasure(m1, m2) || !sameIndexLayout(l1, l2) {
+					b.Fatal("expected equal")
+				}
+			}
+		})
 	}
 }

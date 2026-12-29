@@ -43,6 +43,8 @@ type App struct {
 	client atomic.Pointer[navidrome.Client]
 	// settings are the saved settings and the Settings window (settings.go).
 	settings settingsModel
+	// sidebarDragging is true while the pointer is dragging the sidebar edge.
+	sidebarDragging *ui.Signal[bool]
 
 	// lib is the library shown, nil until one is loaded; a refresh sets
 	// another. The app also changes two things inside the library shown,
@@ -136,19 +138,20 @@ type App struct {
 // in coverDir ("" for no disk cache). It has no player yet (startPlayer).
 func newApp(fetch fetchFunc, coverDir string) *App {
 	a := &App{
-		nav:          newRouter(),
-		lib:          ui.NewSignal[*library.Library](nil),
-		playsRev:     ui.NewSignal(0),
-		favoritesRev: ui.NewSignal(0),
-		libState:     ui.NewSignal(libraryState{}),
-		notices:      ui.NewSignalFunc[[]ui.Toast](nil, nil),
-		settings:     newSettingsModel(),
-		queue:        queuePanel{open: ui.NewSignal(false)},
-		nowPlaying:   nowPlayingState{open: ui.NewSignal(false), shown: ui.NewSignal(false)},
-		enlarged:     enlargedState{open: ui.NewSignal(false), album: ui.NewSignal("")},
-		info:         infoState{open: ui.NewSignal(false), target: ui.NewSignal(infoTarget{})},
-		filterFocus:  ui.NewSignal(0),
-		reveal:       ui.NewSignal(""),
+		nav:             newRouter(),
+		lib:             ui.NewSignal[*library.Library](nil),
+		playsRev:        ui.NewSignal(0),
+		favoritesRev:    ui.NewSignal(0),
+		libState:        ui.NewSignal(libraryState{}),
+		notices:         ui.NewSignalFunc[[]ui.Toast](nil, nil),
+		settings:        newSettingsModel(),
+		sidebarDragging: ui.NewSignal(false),
+		queue:           queuePanel{open: ui.NewSignal(false)},
+		nowPlaying:      nowPlayingState{open: ui.NewSignal(false), shown: ui.NewSignal(false)},
+		enlarged:        enlargedState{open: ui.NewSignal(false), album: ui.NewSignal("")},
+		info:            infoState{open: ui.NewSignal(false), target: ui.NewSignal(infoTarget{})},
+		filterFocus:     ui.NewSignal(0),
+		reveal:          ui.NewSignal(""),
 	}
 	a.albums = newAlbumsPage(a.lib)
 	a.home = newHomePage(a.lib, a.playsRev)
