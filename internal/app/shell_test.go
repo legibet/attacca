@@ -402,9 +402,10 @@ func TestSpacePlaysAndPauses(t *testing.T) {
 // A page whose library failed to load says why, and Try again loads it.
 func TestFailedLibraryTriesAgain(t *testing.T) {
 	s := newScanServer(t, firstScan, "Sonatas")
+	dir := t.TempDir()
 	a, view := shellScreen(t)
 	a.client.Store(s.client)
-	a.libraryPath = filepath.Join(t.TempDir(), "library.cache")
+	a.libraryPath = filepath.Join(dir, "library.cache")
 	a.libState.Set(libraryState{configured: true, err: &url.Error{Op: "Get", URL: "http://music.local", Err: errors.New("connection refused")}})
 	tt := a.tester(t, view, windowWidth, windowHeight, ui.TesterOptions{})
 	if !tt.HasText("Can’t reach the server at this address.") {

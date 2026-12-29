@@ -3,10 +3,12 @@
 package app
 
 import (
+	"context"
 	"log"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -41,6 +43,20 @@ type App struct {
 	// Settings replaces it; the player's goroutine, the cover fetches and
 	// favorite changes read it off the main thread too.
 	client atomic.Pointer[navidrome.Client]
+	// appCtx is cancelled when the app quits; serverCtx is derived from it
+	// and rotated with a monotonic serverGen on every server switch or
+	// reconnect (rotateServer).
+	appCtx       context.Context
+	appCancel    context.CancelFunc
+	serverMu     sync.Mutex
+	serverCtx    context.Context
+	serverCancel context.CancelFunc
+	serverGen    uint64
+	// cacheSaveMu serializes background library.cache writes, cacheSaveSeq
+	// drops superseded saves, and cacheSaveWG lets tests wait for writes.
+	cacheSaveMu  sync.Mutex
+	cacheSaveSeq atomic.Uint64
+	cacheSaveWG  sync.WaitGroup
 	// settings are the saved settings and the Settings window (settings.go).
 	settings settingsModel
 
@@ -135,8 +151,14 @@ type App struct {
 // newApp returns the app's state, its covers fetched with fetch and cached
 // in coverDir ("" for no disk cache). It has no player yet (startPlayer).
 func newApp(fetch fetchFunc, coverDir string) *App {
+	appCtx, appCancel := context.WithCancel(context.Background())
+	serverCtx, serverCancel := context.WithCancel(appCtx)
 	a := &App{
 		nav:          newRouter(),
+		appCtx:       appCtx,
+		appCancel:    appCancel,
+		serverCtx:    serverCtx,
+		serverCancel: serverCancel,
 		lib:          ui.NewSignal[*library.Library](nil),
 		playsRev:     ui.NewSignal(0),
 		favoritesRev: ui.NewSignal(0),
@@ -157,6 +179,7 @@ func newApp(fetch fetchFunc, coverDir string) *App {
 	}
 	a.palette = newPalette(a.lib)
 	a.covers = newCoverCache(fetch, coverDir, a.post)
+	a.covers.ctx = a.serverContext
 	a.favorites = ui.NewMemoFunc(func() []*library.Album {
 		a.favoritesRev.Get()
 		if lib := a.lib.Get(); lib != nil {
@@ -182,6 +205,50 @@ func newRouter() *ui.Router {
 // post runs fn on the main thread, as a handler of the window. All results
 // of background work reach the views through it.
 func (a *App) post(fn func()) { a.postFn(fn) }
+
+// serverScope returns the active server context and its generation.
+func (a *App) serverScope() (context.Context, uint64) {
+	a.serverMu.Lock()
+	defer a.serverMu.Unlock()
+	return a.serverCtx, a.serverGen
+}
+
+// serverContext returns the active server context.
+func (a *App) serverContext() context.Context {
+	ctx, _ := a.serverScope()
+	return ctx
+}
+
+// currentServerGen returns the active server generation.
+func (a *App) currentServerGen() uint64 {
+	_, gen := a.serverScope()
+	return gen
+}
+
+// rotateServer cancels the current server context, derives a new one from
+// appCtx, advances serverGen, and drops per-server in-flight state. Main thread.
+func (a *App) rotateServer() {
+	a.serverMu.Lock()
+	if a.serverCancel != nil {
+		a.serverCancel()
+	}
+	a.serverCtx, a.serverCancel = context.WithCancel(a.appCtx)
+	a.serverGen++
+	a.serverMu.Unlock()
+	a.checking = false
+	a.favoriteWrites = nil
+}
+
+// close cancels background work, stops cover cache timers, saves the session
+// a last time, and closes the player. Called as the app quits. Main thread.
+func (a *App) close() {
+	a.appCancel()
+	a.covers.close()
+	a.endSession()
+	if a.player != nil {
+		a.player.Close()
+	}
+}
 
 // setLibrary shows lib in place of the library shown. A library shown
 // after none draws Explore's selection, which a refresh keeps. The first
@@ -258,10 +325,7 @@ func Run() error {
 		a.postFn = a.win.Update
 		a.startLibrary()
 		a.win.OnFocus(a.checkLibrary)
-		mygo.App.OnQuit(func() {
-			a.endSession()
-			a.player.Close()
-		})
+		mygo.App.OnQuit(a.close)
 	})
 	return mygo.App.Run()
 }

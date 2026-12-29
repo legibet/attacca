@@ -72,13 +72,15 @@ var errCoverPermanent = errors.New("permanent failure")
 // asks for is forgotten.
 type coverCache struct {
 	fetch fetchFunc
-	dir   string          // the disk cache, or "" for none
-	post  func(func())    // runs a function on the main thread
-	limit int             // bytes of bitmaps kept in memory besides those asked for or shown
-	retry []time.Duration // delays before trying a failed cover again
-	quiet time.Duration   // with no cover asked for or loading, before the heap goes back to the system
+	ctx   func() context.Context // active server context for fetches, nil for context.Background
+	dir   string                 // the disk cache, or "" for none
+	post  func(func())           // runs a function on the main thread
+	limit int                    // bytes of bitmaps kept in memory besides those asked for or shown
+	retry []time.Duration        // delays before trying a failed cover again
+	quiet time.Duration          // with no cover asked for or loading, before the heap goes back to the system
 
 	mu       sync.Mutex
+	closed   bool
 	covers   map[library.Cover]*coverCopies
 	ready    list.List     // of ready *coverEntry, most recently shown first
 	queue    []*coverEntry // waiting for a fetch slot, newest last
@@ -200,6 +202,7 @@ func (cv *coverCache) release(e *coverEntry) {
 	case coverFailed:
 		if e.retry != nil {
 			e.retry.Stop()
+			e.retry = nil
 		}
 		cv.removeLocked(e)
 	case coverReady:
@@ -248,12 +251,56 @@ func (cv *coverCache) hide(e *coverEntry) {
 	defer cv.mu.Unlock()
 	e.shown--
 	cv.ready.MoveToFront(e.elem)
+	if e.shown == 0 && e.wanted == 0 {
+		cv.evictLocked()
+	}
+}
+
+// close stops the idle and retry timers and prevents new timers or fetches
+// from starting.
+func (cv *coverCache) close() {
+	cv.mu.Lock()
+	defer cv.mu.Unlock()
+	if cv.closed {
+		return
+	}
+	cv.closed = true
+	if cv.idle != nil {
+		cv.idle.Stop()
+		cv.idle = nil
+	}
+	for _, c := range cv.covers {
+		for _, e := range c.sizes {
+			if e.retry != nil {
+				e.retry.Stop()
+				e.retry = nil
+			}
+		}
+	}
+	clear(cv.queue)
+	cv.queue = nil
+}
+
+func (cv *coverCache) fetchContext() context.Context {
+	if cv.ctx != nil {
+		return cv.ctx()
+	}
+	return context.Background()
+}
+
+func (cv *coverCache) isClosed() bool {
+	cv.mu.Lock()
+	defer cv.mu.Unlock()
+	return cv.closed
 }
 
 // activeLocked records that a cover was asked for or finished loading, and
 // puts off giving the heap back until the cache has been quiet for
 // cv.quiet.
 func (cv *coverCache) activeLocked() {
+	if cv.closed {
+		return
+	}
 	if cv.idle == nil {
 		cv.idle = time.AfterFunc(cv.quiet, cv.quieted)
 	} else {
@@ -266,9 +313,9 @@ func (cv *coverCache) activeLocked() {
 // goroutine.
 func (cv *coverCache) quieted() {
 	cv.mu.Lock()
-	loading := cv.running > 0 || len(cv.queue) > 0
+	skip := cv.closed || cv.running > 0 || len(cv.queue) > 0
 	cv.mu.Unlock()
-	if !loading {
+	if !skip {
 		debug.FreeOSMemory()
 	}
 }
@@ -280,6 +327,9 @@ func (cv *coverCache) queueLocked(e *coverEntry) {
 	if e.retry != nil {
 		e.retry.Stop()
 		e.retry = nil
+	}
+	if cv.closed {
+		return
 	}
 	e.state = coverQueued
 	cv.queue = append(cv.queue, e)
@@ -297,6 +347,9 @@ func (cv *coverCache) queueLocked(e *coverEntry) {
 // startLocked starts fetching the newest requests while slots are free:
 // after a fast scroll, the covers in view now come first.
 func (cv *coverCache) startLocked() {
+	if cv.closed {
+		return
+	}
 	for cv.running < coverFetchSlots && len(cv.queue) > 0 {
 		last := len(cv.queue) - 1
 		e := cv.queue[last]
@@ -310,11 +363,12 @@ func (cv *coverCache) startLocked() {
 
 // run loads a cover on its own goroutine and hands it to the main thread.
 func (cv *coverCache) run(e *coverEntry) {
-	data, served, err := cv.bytes(e.cover, e.size)
+	ctx := cv.fetchContext()
+	data, served, err := cv.bytes(ctx, e.cover, e.size)
 	transient := err != nil && !errors.Is(err, errCoverPermanent)
 	var bmp *ui.Bitmap
 	var cost int
-	if err == nil && cv.stillWanted(e) {
+	if err == nil && ctx.Err() == nil && cv.stillWanted(e) {
 		bmp, cost, err = decodeCover(data)
 		if err != nil && !errors.Is(err, errCoverTooLarge) && cv.dir != "" {
 			// Bytes that do not decode, as a cut-off download, are
@@ -322,7 +376,9 @@ func (cv *coverCache) run(e *coverEntry) {
 			_ = os.Remove(cv.cachePath(e.cover, e.size))
 		}
 	}
-	cv.post(func() { cv.finish(e, bmp, cost, served, err, transient) })
+	if !cv.isClosed() {
+		cv.post(func() { cv.finish(ctx, e, bmp, cost, served, err, transient) })
+	}
 
 	cv.mu.Lock()
 	cv.running--
@@ -339,11 +395,21 @@ func (cv *coverCache) stillWanted(e *coverEntry) bool {
 // finish records the outcome of loading e, whose bytes the server sent
 // when served, schedules the next try of a transient failure, and tells
 // the views of a copy ready. Main thread.
-func (cv *coverCache) finish(e *coverEntry, bmp *ui.Bitmap, cost int, served bool, err error, transient bool) {
+func (cv *coverCache) finish(ctx context.Context, e *coverEntry, bmp *ui.Bitmap, cost int, served bool, err error, transient bool) {
 	cv.mu.Lock()
+	if cv.closed {
+		cv.mu.Unlock()
+		return
+	}
 	cv.activeLocked()
 	var changed *ui.Signal[struct{}]
 	switch {
+	case ctx.Err() != nil:
+		if e.wanted > 0 {
+			cv.queueLocked(e)
+		} else {
+			cv.removeLocked(e)
+		}
 	case err != nil:
 		e.state = coverFailed
 		e.failures++
@@ -356,8 +422,8 @@ func (cv *coverCache) finish(e *coverEntry, bmp *ui.Bitmap, cost int, served boo
 			e.retry = time.AfterFunc(cv.retry[n-1], func() {
 				cv.mu.Lock()
 				defer cv.mu.Unlock()
-				// Unless a view tried it again first, or none asks for it.
-				if e.failures == n && e.state == coverFailed && e.wanted > 0 {
+				// Unless closed, a view tried it again first, or none asks for it.
+				if !cv.closed && e.failures == n && e.state == coverFailed && e.wanted > 0 {
 					cv.queueLocked(e)
 				}
 			})
@@ -436,7 +502,7 @@ func (cv *coverCache) removeLocked(e *coverEntry) {
 
 // bytes returns the encoded cover at size, from the disk cache or fetched
 // into it, and whether it came from the server.
-func (cv *coverCache) bytes(cover library.Cover, size int) (data []byte, served bool, err error) {
+func (cv *coverCache) bytes(ctx context.Context, cover library.Cover, size int) (data []byte, served bool, err error) {
 	var path string
 	if cv.dir != "" {
 		path = cv.cachePath(cover, size)
@@ -446,7 +512,7 @@ func (cv *coverCache) bytes(cover library.Cover, size int) (data []byte, served 
 			return data, false, nil
 		}
 	}
-	data, err = cv.fetch(context.Background(), cover, size)
+	data, err = cv.fetch(ctx, cover, size)
 	if err != nil {
 		return nil, false, err
 	}

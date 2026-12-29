@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"log"
 	"slices"
 	"time"
@@ -32,6 +31,7 @@ type favoriteChange struct {
 // and since when.
 type favoriteWrite struct {
 	client        *navidrome.Client
+	gen           uint64
 	albumID, name string
 	on, wasOn     bool
 	was           time.Time
@@ -40,7 +40,7 @@ type favoriteWrite struct {
 // toggleFavorite adds the album to the favorites or removes it, and sends
 // the change to the server. Main thread.
 func (a *App) toggleFavorite(al *library.Album) {
-	w := favoriteWrite{a.client.Load(), al.ID, al.Name, !al.Starred, al.Starred, al.StarredAt}
+	w := favoriteWrite{a.client.Load(), a.currentServerGen(), al.ID, al.Name, !al.Starred, al.Starred, al.StarredAt}
 	a.setFavorite(w.albumID, w.on, time.Now())
 	if w.client == nil {
 		return
@@ -55,14 +55,24 @@ func (a *App) toggleFavorite(al *library.Album) {
 // and the next once it is done. Main thread.
 func (a *App) sendFavorite() {
 	w := a.favoriteWrites[0]
+	ctx, gen := a.serverScope()
 	go func() {
 		var err error
 		if w.on {
-			err = w.client.Star(context.Background(), w.albumID)
+			err = w.client.Star(ctx, w.albumID)
 		} else {
-			err = w.client.Unstar(context.Background(), w.albumID)
+			err = w.client.Unstar(ctx, w.albumID)
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		a.post(func() {
+			if ctx.Err() != nil || a.currentServerGen() != gen {
+				return
+			}
+			if len(a.favoriteWrites) == 0 || a.favoriteWrites[0] != w {
+				return
+			}
 			a.favoriteWrites = a.favoriteWrites[1:]
 			if err != nil {
 				log.Printf("attacca: %v", err)

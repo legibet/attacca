@@ -407,10 +407,18 @@ func (a *App) connect() {
 	}
 	s.connecting.Set(true)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+		ctx, cancel := context.WithTimeout(a.appCtx, connectTimeout)
 		err := client.Login(ctx)
 		cancel()
-		a.post(func() { a.connected(client, password, err) })
+		if a.appCtx.Err() != nil {
+			return
+		}
+		a.post(func() {
+			if a.appCtx.Err() != nil {
+				return
+			}
+			a.connected(client, password, err)
+		})
 	}()
 }
 
@@ -445,6 +453,7 @@ func (a *App) connected(client *navidrome.Client, password string, err error) {
 	s.password = password
 	if same {
 		s.connecting.Set(false)
+		a.rotateServer()
 		a.client.Store(client)
 		// A refresh under way belongs to the client replaced, and is dropped.
 		if st := a.libState.Peek(); a.lib.Peek() == nil || st.err != nil || st.syncing {
@@ -455,9 +464,17 @@ func (a *App) connected(client *navidrome.Client, password string, err error) {
 	a.client.Store(nil)
 	stopped := a.leaveServer()
 	go func() {
-		<-stopped
+		select {
+		case <-stopped:
+		case <-a.appCtx.Done():
+			return
+		}
 		a.post(func() {
+			if a.appCtx.Err() != nil {
+				return
+			}
 			s.connecting.Set(false)
+			a.rotateServer()
 			a.client.Store(client)
 			a.startLibrary()
 		})
@@ -471,6 +488,7 @@ func (a *App) connected(client *navidrome.Client, password string, err error) {
 // channel it returns closes once the player has stopped and cleared the
 // queue. Main thread.
 func (a *App) leaveServer() <-chan struct{} {
+	a.rotateServer()
 	stopped := a.player.Clear()
 	a.session, a.restoring = sessionLive, nil
 	if a.sessionPath != "" {

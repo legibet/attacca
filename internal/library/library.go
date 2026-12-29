@@ -12,6 +12,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/collate"
@@ -42,7 +43,9 @@ type Library struct {
 	tracks map[string]*Track
 	search searchIndex
 
-	// The entries the library was built from, kept for Save.
+	// The entries the library was built from, kept for Save. srcMu
+	// synchronizes play/favorite updates with Save's background snapshot.
+	srcMu      sync.RWMutex
 	srcAlbums  []navidrome.Album
 	srcSongs   []navidrome.Song
 	srcArtists []navidrome.Artist
@@ -174,6 +177,7 @@ type Album struct {
 	// filterText is the names a Filter matches: the album's, its album
 	// artists' and its composers'.
 	filterText string
+	srcIndex   int
 }
 
 // TrackCount returns the number of tracks.
@@ -227,6 +231,8 @@ type Track struct {
 	// Tags and Participants are the raw values, for Get Info.
 	Tags         navidrome.Tags
 	Participants navidrome.Participants
+
+	srcIndex int
 }
 
 // WorkGroup is a run of consecutive tracks with the same work tag. A track
@@ -272,6 +278,12 @@ func (l *Library) RecordPlay(trackID string, at time.Time) {
 	t.LastPlayed = latest(t.LastPlayed, at)
 	t.Album.PlayCount++
 	t.Album.LastPlayed = latest(t.Album.LastPlayed, at)
+	l.srcMu.Lock()
+	l.srcSongs[t.srcIndex].PlayCount = t.PlayCount
+	l.srcSongs[t.srcIndex].PlayDate = t.LastPlayed
+	l.srcAlbums[t.Album.srcIndex].PlayCount = t.Album.PlayCount
+	l.srcAlbums[t.Album.srcIndex].PlayDate = t.Album.LastPlayed
+	l.srcMu.Unlock()
 }
 
 // HasPlay reports whether the library counts a play of a track that
@@ -290,11 +302,16 @@ func (l *Library) SetFavorite(albumID string, on bool, at time.Time) {
 	a := l.albums[albumID]
 	switch {
 	case a == nil || a.Starred == on:
+		return
 	case on:
 		a.Starred, a.StarredAt = true, at
 	default:
 		a.Starred, a.StarredAt = false, time.Time{}
 	}
+	l.srcMu.Lock()
+	l.srcAlbums[a.srcIndex].Starred = a.Starred
+	l.srcAlbums[a.srcIndex].StarredAt = a.StarredAt
+	l.srcMu.Unlock()
 }
 
 // Favorites returns the favorite albums, the most recently added first.
@@ -320,26 +337,30 @@ func latest(a, b time.Time) time.Time {
 // among albums are ignored. Artists give people their sort names, joined
 // by ID; a person missing from artists is sorted by name.
 func New(albums []navidrome.Album, songs []navidrome.Song, artists []navidrome.Artist) *Library {
+	srcAlbums := slices.Clone(albums)
+	srcSongs := slices.Clone(songs)
 	l := &Library{
-		albums:     make(map[string]*Album, len(albums)),
-		tracks:     make(map[string]*Track, len(songs)),
-		srcAlbums:  albums,
-		srcSongs:   songs,
+		albums:     make(map[string]*Album, len(srcAlbums)),
+		tracks:     make(map[string]*Track, len(srcSongs)),
+		srcAlbums:  srcAlbums,
+		srcSongs:   srcSongs,
 		srcArtists: artists,
 	}
-	dt := retainedDateTags(albums, songs)
-	for i := range albums {
-		a := newAlbum(&albums[i], dt)
+	dt := retainedDateTags(srcAlbums, srcSongs)
+	for i := range srcAlbums {
+		a := newAlbum(&srcAlbums[i], dt)
+		a.srcIndex = i
 		l.albums[a.ID] = a
 		l.Albums = append(l.Albums, a)
 	}
-	for i := range songs {
-		s := &songs[i]
+	for i := range srcSongs {
+		s := &srcSongs[i]
 		a := l.albums[s.AlbumID]
 		if a == nil {
 			continue
 		}
 		t := newTrack(s, a, dt)
+		t.srcIndex = i
 		l.tracks[t.ID] = t
 		a.Tracks = append(a.Tracks, t)
 	}

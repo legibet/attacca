@@ -124,6 +124,7 @@ func newCoverTestApp(t *testing.T, fetch fetchFunc) *testApp {
 	t.Helper()
 	ta := newTestApp(t)
 	ta.covers = newCoverCache(fetch, "", ta.post)
+	ta.covers.ctx = ta.serverContext
 	return ta
 }
 
@@ -172,7 +173,7 @@ func (ta *testApp) settleCovers(t *testing.T, tt *ui.Tester) {
 func preload(t *testing.T, cv *coverCache, size int, covers ...library.Cover) {
 	t.Helper()
 	for _, cover := range covers {
-		data, _, err := cv.bytes(cover, size)
+		data, _, err := cv.bytes(context.Background(), cover, size)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -849,5 +850,37 @@ func TestCoverFadesInOnlyFromTheServer(t *testing.T) {
 	}
 	if a, _, tt := mount(); fades(a, tt) {
 		t.Error("a cover from the disk cache faded in")
+	}
+}
+
+// Hiding a fallback cover that no view requests or shows immediately evicts
+// unshown bitmaps above the memory limit.
+func TestCoverCacheHideLeavesMemoryAboveLimit(t *testing.T) {
+	cv := newCoverCache(loadFile, "", func(func()) {})
+	cover := testCover("small.jpg")
+	preload(t, cv, 128, cover)
+	e := cv.lookup(cover, 128)
+	if e == nil || e.cost <= 0 {
+		t.Fatal("cover did not preload")
+	}
+	cv.show(e)
+	cv.limit = e.cost - 1
+
+	if cv.lookup(cover, 128) == nil {
+		t.Fatal("shown fallback cover was evicted while shown")
+	}
+	cv.hide(e)
+
+	if cv.lookup(cover, 128) != nil || e.bitmap != nil {
+		t.Errorf("hidden fallback cover stayed in memory above limit (%d > %d)", e.cost, cv.limit)
+	}
+	var unshown int
+	for el := cv.ready.Front(); el != nil; el = el.Next() {
+		if entry := el.Value.(*coverEntry); entry.wanted == 0 && entry.shown == 0 {
+			unshown += entry.cost
+		}
+	}
+	if unshown > cv.limit {
+		t.Errorf("unshown cover memory %d exceeds limit %d", unshown, cv.limit)
 	}
 }

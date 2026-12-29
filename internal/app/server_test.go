@@ -88,6 +88,7 @@ func TestStartupShowsCacheThenSyncedLibrary(t *testing.T) {
 	if a.libState.Peek().syncing || a.libState.Peek().err != nil {
 		t.Errorf("state after a sync: %+v", a.libState.Peek())
 	}
+	a.cacheSaveWG.Wait()
 	saved, err := library.Load(path, client.ServerURL(), client.User())
 	if err != nil || len(saved.Albums) != 2 {
 		t.Errorf("the synced library was not saved: %v", err)
@@ -264,9 +265,10 @@ func (s *scanServer) downloaded() int {
 // waits for its download unless wait is false.
 func (s *scanServer) launch(t *testing.T, wait bool) *testApp {
 	t.Helper()
+	dir := t.TempDir()
 	a := newTestApp(t)
 	a.client.Store(s.client)
-	a.libraryPath = filepath.Join(t.TempDir(), "library.cache")
+	a.libraryPath = filepath.Join(dir, "library.cache")
 	a.startLibrary()
 	if wait {
 		waitIdle(t, a)
@@ -427,4 +429,256 @@ func TestCheckWaitsForFavorite(t *testing.T) {
 	if !a.lib.Peek().Album(al.ID).Starred {
 		t.Error("the download undid the favorite")
 	}
+}
+
+// Switching servers mid-sync cancels the first server's library.Sync context
+// and prevents the displaced server from overwriting library.cache.
+func TestSwitchServerCancelsSyncAndProtectsCache(t *testing.T) {
+	started := make(chan struct{}, 1)
+	cancelled := make(chan struct{}, 1)
+	release := make(chan struct{})
+	defer close(release)
+
+	oldAlbums, oldSongs := fakeEntries("Old A")
+	page := func(w http.ResponseWriter, all any, n int) {
+		w.Header().Set("X-Total-Count", strconv.Itoa(n))
+		_ = json.NewEncoder(w).Encode(all)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /auth/login", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"token": "t"})
+	})
+	mux.HandleFunc("GET /api/album", func(w http.ResponseWriter, r *http.Request) { page(w, oldAlbums, len(oldAlbums)) })
+	mux.HandleFunc("GET /api/song", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+			select {
+			case cancelled <- struct{}{}:
+			default:
+			}
+			return
+		case <-release:
+			page(w, oldSongs, len(oldSongs))
+		}
+	})
+	mux.HandleFunc("GET /api/artist", func(w http.ResponseWriter, r *http.Request) { page(w, []navidrome.Artist{}, 0) })
+	oldSrv := httptest.NewServer(mux)
+	t.Cleanup(oldSrv.Close)
+	oldClient, err := navidrome.New(oldSrv.URL, "listener", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a, _ := newSettingsTestApp(t)
+	a.settings.current.Set(settings{Server: oldClient.ServerURL(), User: oldClient.User()})
+	a.client.Store(oldClient)
+	oldGen := a.currentServerGen()
+	a.startLibrary()
+
+	select {
+	case <-started:
+	case <-time.After(waitLimit):
+		t.Fatal("first sync did not start")
+	}
+
+	next := fakeServer(t, false, "New A", "New B")
+	connectWith(t, a, next.ServerURL(), "listener", "secret")
+
+	select {
+	case <-cancelled:
+	case <-time.After(waitLimit):
+		t.Fatal("switching servers did not cancel the first library.Sync request")
+	}
+
+	a.waitDrained(t, func() bool { return a.lib.Peek() != nil && !a.libState.Peek().syncing })
+	a.cacheSaveWG.Wait()
+
+	// A stale save queued with the displaced generation must not overwrite library.cache.
+	oldLib := library.New(oldAlbums, oldSongs, nil)
+	oldLib.ServerURL, oldLib.User = oldClient.ServerURL(), oldClient.User()
+	a.saveLibrary(oldLib, a.libraryPath, oldGen)
+	a.cacheSaveWG.Wait()
+
+	saved, err := library.Load(a.libraryPath, next.ServerURL(), next.User())
+	if err != nil {
+		t.Fatalf("library.cache was not saved for the new server: %v", err)
+	}
+	if got := albumNames(saved.Albums); !slices.Equal(got, []string{"New A", "New B"}) {
+		t.Errorf("library.cache holds %v, want [New A New B]", got)
+	}
+}
+
+// Plays and favorite toggles recorded while a sync runs are reapplied and
+// persisted in library.cache.
+func TestPlaysAndFavoritesDuringSyncPersistInCache(t *testing.T) {
+	release := make(chan struct{})
+	client := heldServer(t, release, "Album A", "Album B")
+	path := saveCache(t, client, "Album A", "Album B")
+	a := newTestApp(t)
+	a.client.Store(client)
+	a.libraryPath = path
+	a.startLibrary()
+	a.waitDrained(t, func() bool { return a.lib.Peek() != nil && a.libState.Peek().syncing })
+
+	playAt := time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC)
+	starAt := time.Date(2026, 12, 1, 18, 1, 0, 0, time.UTC)
+	a.recordPlay("soal000", playAt)
+	a.setFavorite("al001", true, starAt)
+
+	close(release)
+	a.waitDrained(t, func() bool { return !a.libState.Peek().syncing })
+	a.cacheSaveWG.Wait()
+
+	saved, err := library.Load(path, client.ServerURL(), client.User())
+	if err != nil {
+		t.Fatalf("reload library.cache: %v", err)
+	}
+	if tr := saved.Track("soal000"); tr.PlayCount != 1 || !tr.LastPlayed.Equal(playAt) {
+		t.Errorf("reloaded track play = (%d, %v), want (1, %v)", tr.PlayCount, tr.LastPlayed, playAt)
+	}
+	if al := saved.Album("al000"); al.PlayCount != 1 || !al.LastPlayed.Equal(playAt) {
+		t.Errorf("reloaded album play = (%d, %v), want (1, %v)", al.PlayCount, al.LastPlayed, playAt)
+	}
+	if al := saved.Album("al001"); !al.Starred || !al.StarredAt.Equal(starAt) {
+		t.Errorf("reloaded favorite = (%v, %v), want (true, %v)", al.Starred, al.StarredAt, starAt)
+	}
+}
+
+// Closing App cancels in-flight sync, cover, favorite, and play-report
+// contexts and stops coverCache idle and retry timers.
+func TestAppCloseCancelsWorkAndStopsTimers(t *testing.T) {
+	syncStarted, syncCancelled := make(chan struct{}, 1), make(chan struct{}, 1)
+	favStarted, favCancelled := make(chan struct{}, 1), make(chan struct{}, 1)
+	scrobbleStarted, scrobbleCancelled := make(chan struct{}, 1), make(chan struct{}, 1)
+	coverStarted, coverCancelled := make(chan struct{}, 1), make(chan struct{}, 1)
+
+	albums, _ := fakeEntries("Album A")
+	page := func(w http.ResponseWriter, all any, n int) {
+		w.Header().Set("X-Total-Count", strconv.Itoa(n))
+		_ = json.NewEncoder(w).Encode(all)
+	}
+	blockUntilCancelled := func(started, cancelled chan struct{}) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+			select {
+			case cancelled <- struct{}{}:
+			default:
+			}
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /auth/login", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"token": "t"})
+	})
+	mux.HandleFunc("GET /api/album", func(w http.ResponseWriter, r *http.Request) { page(w, albums, len(albums)) })
+	mux.HandleFunc("GET /api/song", blockUntilCancelled(syncStarted, syncCancelled))
+	mux.HandleFunc("GET /api/artist", func(w http.ResponseWriter, r *http.Request) { page(w, []navidrome.Artist{}, 0) })
+	mux.HandleFunc("GET /rest/star", blockUntilCancelled(favStarted, favCancelled))
+	mux.HandleFunc("GET /rest/scrobble", blockUntilCancelled(scrobbleStarted, scrobbleCancelled))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	client, err := navidrome.New(srv.URL, "listener", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blockingCover := library.Cover{ID: "blocking-cover"}
+	retryingCover := library.Cover{ID: "retrying-cover"}
+	a := newCoverTestApp(t, func(ctx context.Context, cover library.Cover, size int) ([]byte, error) {
+		if cover == retryingCover {
+			return nil, errTransient
+		}
+		select {
+		case coverStarted <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case coverCancelled <- struct{}{}:
+		default:
+		}
+		return nil, ctx.Err()
+	})
+	a.covers.quiet = time.Hour
+	a.covers.retry = []time.Duration{time.Hour}
+	a.client.Store(client)
+	a.setLibrary(fakeLibrary(1))
+
+	a.startLibrary()
+	a.covers.request(blockingCover, 128)
+	retryingEntry, _ := a.covers.request(retryingCover, 128)
+	a.drain()
+	a.toggleFavorite(a.lib.Peek().Albums[0])
+	scrobbleDone := make(chan struct{})
+	go func() {
+		defer close(scrobbleDone)
+		(reporter{a.App}).Submit("soal000", time.Now())
+	}()
+
+	for name, ch := range map[string]chan struct{}{
+		"sync":     syncStarted,
+		"cover":    coverStarted,
+		"favorite": favStarted,
+		"scrobble": scrobbleStarted,
+	} {
+		select {
+		case <-ch:
+		case <-time.After(waitLimit):
+			t.Fatalf("%s request did not start", name)
+		}
+	}
+	waitFor(t, func() bool {
+		a.drain()
+		a.covers.mu.Lock()
+		defer a.covers.mu.Unlock()
+		return a.covers.idle != nil && retryingEntry.retry != nil
+	})
+
+	a.close()
+
+	for name, ch := range map[string]chan struct{}{
+		"sync":     syncCancelled,
+		"cover":    coverCancelled,
+		"favorite": favCancelled,
+		"scrobble": scrobbleCancelled,
+	} {
+		select {
+		case <-ch:
+		case <-time.After(waitLimit):
+			t.Fatalf("App.close did not cancel %s request", name)
+		}
+	}
+	<-scrobbleDone
+
+	a.covers.mu.Lock()
+	closed := a.covers.closed
+	idle := a.covers.idle
+	var activeRetries int
+	for _, c := range a.covers.covers {
+		for _, e := range c.sizes {
+			if e.retry != nil {
+				activeRetries++
+			}
+		}
+	}
+	a.covers.mu.Unlock()
+	if !closed || idle != nil || activeRetries != 0 {
+		t.Errorf("after close: closed=%v, idle=%v, activeRetries=%d", closed, idle != nil, activeRetries)
+	}
+
+	a.covers.request(library.Cover{ID: "after-close"}, 128)
+	a.drain()
+	a.covers.mu.Lock()
+	if a.covers.idle != nil || len(a.covers.queue) != 0 {
+		t.Errorf("request after close scheduled work: idle=%v, queue=%d", a.covers.idle != nil, len(a.covers.queue))
+	}
+	a.covers.mu.Unlock()
 }

@@ -653,3 +653,49 @@ func TestPeopleSortBySortName(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordPlayAndSetFavoritePersistAcrossSaveLoad(t *testing.T) {
+	l := fixtureLibrary(t)
+	l.ServerURL, l.User = "http://music.local:4533", "listener"
+	al := l.Album("quartet")
+	tr := al.Tracks[0]
+	wantTrackCount := tr.PlayCount + 1
+	wantAlbumCount := al.PlayCount + 1
+	playAt := time.Date(2026, 12, 1, 15, 30, 0, 0, time.UTC)
+	starAt := time.Date(2026, 12, 1, 15, 31, 0, 0, time.UTC)
+
+	l.RecordPlay(tr.ID, playAt)
+	l.SetFavorite(al.ID, true, starAt)
+
+	path := t.TempDir() + "/library.cache"
+	if err := l.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(path, l.ServerURL, l.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotTrack := reloaded.Track(tr.ID)
+	gotAlbum := reloaded.Album(al.ID)
+	if gotTrack.PlayCount != wantTrackCount || !gotTrack.LastPlayed.Equal(playAt) {
+		t.Errorf("reloaded track play = (%d, %v), want (%d, %v)", gotTrack.PlayCount, gotTrack.LastPlayed, wantTrackCount, playAt)
+	}
+	if gotAlbum.PlayCount != wantAlbumCount || !gotAlbum.LastPlayed.Equal(playAt) {
+		t.Errorf("reloaded album play = (%d, %v), want (%d, %v)", gotAlbum.PlayCount, gotAlbum.LastPlayed, wantAlbumCount, playAt)
+	}
+	if !gotAlbum.Starred || !gotAlbum.StarredAt.Equal(starAt) {
+		t.Errorf("reloaded album favorite = (%v, %v), want (true, %v)", gotAlbum.Starred, gotAlbum.StarredAt, starAt)
+	}
+
+	l.SetFavorite(al.ID, false, time.Time{})
+	if err := l.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err = Load(path, l.ServerURL, l.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Album(al.ID); got.Starred || !got.StarredAt.IsZero() {
+		t.Errorf("reloaded unstarred album = (%v, %v), want (false, zero)", got.Starred, got.StarredAt)
+	}
+}

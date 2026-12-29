@@ -267,13 +267,14 @@ func (sy *system) shown(now time.Time) time.Duration {
 // still the one shown.
 func (sy *system) loadArtwork(entry player.EntryID, cover library.Cover) {
 	size := coverRequest(cover, systemArtworkSize)
+	ctx := sy.a.serverContext()
 	go func() {
-		data, _, err := sy.a.covers.bytes(cover, size)
-		if err != nil {
+		data, _, err := sy.a.covers.bytes(ctx, cover, size)
+		if err != nil || ctx.Err() != nil {
 			return // Now Playing shows no artwork
 		}
 		sy.a.post(func() {
-			if sy.entry != entry {
+			if ctx.Err() != nil || sy.entry != entry {
 				return
 			}
 			now := time.Now()

@@ -41,9 +41,10 @@ func TestStartupWaitsQuietlyForCache(t *testing.T) {
 		t.Errorf("the app shows %v, want the copy on disk", got)
 	}
 
+	dir := t.TempDir()
 	b := newTestApp(t)
 	b.client.Store(client)
-	b.libraryPath = filepath.Join(t.TempDir(), "library.cache") // none
+	b.libraryPath = filepath.Join(dir, "library.cache") // none
 	b.startLibrary()
 	b.waitDrained(t, func() bool { return !b.libState.Peek().reading })
 	if !b.window(t).HasText("Loading the library…") {

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -145,26 +144,33 @@ func (a *App) setState(s player.State) {
 type reporter struct{ a *App }
 
 func (r reporter) NowPlaying(trackID string) {
+	ctx, _ := r.a.serverScope()
 	client := r.a.client.Load()
-	if client == nil {
+	if client == nil || ctx.Err() != nil {
 		return
 	}
-	if err := client.NowPlaying(context.Background(), trackID); err != nil {
+	if err := client.NowPlaying(ctx, trackID); err != nil && ctx.Err() == nil {
 		log.Printf("attacca: %v", err)
 	}
 }
 
 func (r reporter) Submit(trackID string, listenStart time.Time) {
+	ctx, gen := r.a.serverScope()
 	client := r.a.client.Load()
-	if client == nil {
+	if client == nil || ctx.Err() != nil {
 		return
 	}
-	if err := client.Scrobble(context.Background(), trackID, listenStart); err != nil {
-		log.Printf("attacca: %v", err)
+	if err := client.Scrobble(ctx, trackID, listenStart); err != nil {
+		if ctx.Err() == nil {
+			log.Printf("attacca: %v", err)
+		}
+		return
+	}
+	if ctx.Err() != nil || r.a.currentServerGen() != gen {
 		return
 	}
 	r.a.post(func() {
-		if r.a.client.Load() == client { // not since replaced by another server
+		if ctx.Err() == nil && r.a.currentServerGen() == gen && r.a.client.Load() == client {
 			r.a.recordPlay(trackID, listenStart)
 		}
 	})

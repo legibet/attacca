@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -133,11 +134,18 @@ func (l *Library) Save(path string) error {
 	if err != nil {
 		return fmt.Errorf("library: save cache: %w", err)
 	}
+	l.srcMu.RLock()
+	body := cacheBody{
+		Albums:  slices.Clone(l.srcAlbums),
+		Songs:   slices.Clone(l.srcSongs),
+		Artists: l.srcArtists,
+	}
+	l.srcMu.RUnlock()
 	w := bufio.NewWriter(f)
 	enc := gob.NewEncoder(w)
 	err = errors.Join(
 		enc.Encode(cacheHeader{Version: cacheVersion, ServerURL: l.ServerURL, User: l.User}),
-		enc.Encode(cacheBody{Albums: l.srcAlbums, Songs: l.srcSongs, Artists: l.srcArtists}),
+		enc.Encode(body),
 		w.Flush(),
 		f.Close(),
 	)

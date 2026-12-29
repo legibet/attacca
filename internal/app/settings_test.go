@@ -51,8 +51,8 @@ func newSettingsTestApp(t *testing.T) (*testApp, fakeSecrets) {
 	for _, name := range []string{"NAVIDROME_URL", "NAVIDROME_USER", "NAVIDROME_PASS", "ATTACCA_AUDIO_DEVICE"} {
 		t.Setenv(name, "")
 	}
-	a := newTestApp(t)
 	dir := t.TempDir()
+	a := newTestApp(t)
 	secrets := fakeSecrets{}
 	a.settings.path = filepath.Join(dir, "settings.json")
 	a.settings.secrets = secrets
@@ -238,10 +238,11 @@ func TestUnsavedPasswordKeepsOldServer(t *testing.T) {
 // Connecting again to the server and user of a refresh under way, as
 // during the startup refresh, ends with the library refreshed.
 func TestReconnectDuringRefresh(t *testing.T) {
-	a, _ := newSettingsTestApp(t)
 	release := make(chan struct{})
 	client := heldServer(t, release, "Fresh")
-	a.libraryPath = saveCache(t, client, "Cached")
+	path := saveCache(t, client, "Cached")
+	a, _ := newSettingsTestApp(t)
+	a.libraryPath = path
 	a.settings.current.Set(settings{Server: client.ServerURL(), User: client.User()})
 	a.client.Store(client)
 	a.startLibrary()
