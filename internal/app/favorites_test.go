@@ -36,7 +36,10 @@ func newStarServer(t *testing.T) (*starServer, *navidrome.Client) {
 	s := &starServer{starred: map[string]bool{}, others: make(chan struct{})}
 	handle := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			id := r.URL.Query().Get("id")
+			if r.URL.Query().Get("id") != "" {
+				t.Errorf("%s sent id=%q instead of albumId", name, r.URL.Query().Get("id"))
+			}
+			id := r.URL.Query().Get("albumId")
 			s.mu.Lock()
 			s.received++
 			n, hold := s.received, s.holdFirst

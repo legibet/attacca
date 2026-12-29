@@ -48,7 +48,7 @@ func (lockedSecrets) Set(key string, value []byte, opts ...mygo.SecretOptions) e
 // memory, and without the environment's settings.
 func newSettingsTestApp(t *testing.T) (*testApp, fakeSecrets) {
 	t.Helper()
-	for _, name := range []string{"NAVIDROME_URL", "NAVIDROME_USER", "NAVIDROME_PASS", "ATTACCA_AUDIO_DEVICE"} {
+	for _, name := range []string{"NAVIDROME_URL", "NAVIDROME_USER", "NAVIDROME_PASS", "NAVIDROME_API_KEY", "ATTACCA_AUDIO_DEVICE"} {
 		t.Setenv(name, "")
 	}
 	a := newTestApp(t)
@@ -422,7 +422,7 @@ func TestSettingsWindowFocus(t *testing.T) {
 	settingsConnected(t, b)
 	tt = b.tester(t, b.settingsView, settingsWidth, settingsHeight, ui.TesterOptions{})
 	tt.Frame()
-	order := []string{"Address", "User name", "Password", "Connect"}
+	order := []string{"Address", "User name", "Password", "API key", "Connect"}
 	if onMac {
 		order = append(order, "Output device", matchRateLabel)
 	}
@@ -476,12 +476,175 @@ func TestAudioSettingsApply(t *testing.T) {
 	}
 }
 
+// openSubsonicServer serves an OIDC-only / HidePasswordLogin Navidrome server
+// that rejects /auth/login with 403 and serves /rest/* with apiKey.
+func openSubsonicServer(t *testing.T, wantKey string, albumNames ...string) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /auth/login", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "password login is disabled", http.StatusForbidden)
+	})
+	checkKey := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Query().Get("apiKey") != wantKey {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status": "failed",
+					"error":  map[string]any{"code": 44, "message": "Invalid API key"},
+				},
+			})
+			return false
+		}
+		return true
+	}
+	mux.HandleFunc("/rest/ping", func(w http.ResponseWriter, r *http.Request) {
+		if !checkKey(w, r) {
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{"status": "ok"}})
+	})
+	mux.HandleFunc("/rest/getScanStatus", func(w http.ResponseWriter, r *http.Request) {
+		if !checkKey(w, r) {
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status":     "ok",
+				"scanStatus": map[string]any{"scanning": false},
+			},
+		})
+	})
+	mux.HandleFunc("/rest/getAlbumList2", func(w http.ResponseWriter, r *http.Request) {
+		if !checkKey(w, r) {
+			return
+		}
+		albums := make([]map[string]any, len(albumNames))
+		for i, name := range albumNames {
+			albums[i] = map[string]any{"id": "al" + strconv.Itoa(i), "name": name, "artist": "An Artist"}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status":     "ok",
+				"albumList2": map[string]any{"album": albums},
+			},
+		})
+	})
+	mux.HandleFunc("/rest/getAlbum", func(w http.ResponseWriter, r *http.Request) {
+		if !checkKey(w, r) {
+			return
+		}
+		id := r.URL.Query().Get("id")
+		idx, _ := strconv.Atoi(strings.TrimPrefix(id, "al"))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status": "ok",
+				"album": map[string]any{
+					"id":   id,
+					"name": albumNames[idx],
+					"song": []map[string]any{{
+						"id": "tr" + id, "title": "Track 1", "albumId": id, "discNumber": 1, "track": 1, "duration": 60, "suffix": "flac",
+					}},
+				},
+			},
+		})
+	})
+	mux.HandleFunc("/rest/getArtists", func(w http.ResponseWriter, r *http.Request) {
+		if !checkKey(w, r) {
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status":  "ok",
+				"artists": map[string]any{"index": []any{}},
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// Connecting with password against a HidePasswordLogin server shows an
+// actionable error; connecting with an API key validates via /rest/ping,
+// stores the key only in the Keychain (never in settings.json), and syncs
+// the library through OpenSubsonic endpoints.
+func TestSettingsAPIKeyConnectAndHidePasswordLogin(t *testing.T) {
+	a, secrets := newSettingsTestApp(t)
+	srvURL := openSubsonicServer(t, "nd-key-123", "OIDC Album A", "OIDC Album B")
+
+	// Password login against HidePasswordLogin server guides the user to API key.
+	connectWith(t, a, srvURL, "listener", "secret")
+	if f := a.settings.failure.Peek(); !strings.Contains(f, "OpenSubsonic API key") {
+		t.Errorf("HidePasswordLogin failure = %q, want guidance to use OpenSubsonic API key", f)
+	}
+
+	// Wrong API key shows invalid API key error and saves nothing.
+	f := a.settings.form
+	f.server.Set(srvURL)
+	f.user.Set("")
+	f.password.Set("")
+	f.apiKey.Set("wrong-key")
+	a.connect()
+	a.waitDrained(t, func() bool { return !a.settings.connecting.Peek() })
+	if msg := a.settings.failure.Peek(); msg != "Invalid API key." {
+		t.Errorf("wrong API key failure = %q, want Invalid API key.", msg)
+	}
+	if len(secrets) > 0 {
+		t.Error("failed API key connect saved secrets")
+	}
+
+	// Valid API key connects via /rest/ping, saves in Keychain only, and syncs.
+	f.apiKey.Set("nd-key-123")
+	a.connect()
+	a.waitDrained(t, func() bool { return !a.settings.connecting.Peek() })
+	if msg := a.settings.failure.Peek(); msg != "" {
+		t.Fatalf("API key connect failed: %s", msg)
+	}
+	rawJSON, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatalf("no settings file: %v", err)
+	}
+	if strings.Contains(string(rawJSON), "nd-key-123") {
+		t.Errorf("API key leaked into plaintext settings.json: %s", rawJSON)
+	}
+	if got := string(secrets[apiKeySecretKey(srvURL, "")]); got != "nd-key-123" {
+		t.Errorf("Keychain API key = %q, want nd-key-123", got)
+	}
+	a.waitDrained(t, func() bool { return a.lib.Peek() != nil })
+	if got := albumNames(a.lib.Peek().Albums); !slices.Equal(got, []string{"OIDC Album A", "OIDC Album B"}) {
+		t.Errorf("synced albums = %v", got)
+	}
+
+	// Reloading on next launch restores the API key from the Keychain.
+	b := newTestApp(t)
+	b.settings.path, b.settings.secrets = a.settings.path, secrets
+	b.loadSettings()
+	if b.settings.apiKey != "nd-key-123" || b.settings.password != "" {
+		t.Errorf("reloaded apiKey=%q password=%q", b.settings.apiKey, b.settings.password)
+	}
+	c, err := b.settings.current.Peek().client(b.settings.password, b.settings.apiKey)
+	if err != nil || c == nil || !c.APIKeyOnly() {
+		t.Errorf("reloaded client = %v, err = %v", c, err)
+	}
+}
+
+func TestEnvironmentAPIKey(t *testing.T) {
+	a, _ := newSettingsTestApp(t)
+	t.Setenv("NAVIDROME_URL", "http://oidc.test")
+	t.Setenv("NAVIDROME_API_KEY", "env-api-key")
+	a.loadSettings()
+	c, err := a.settings.current.Peek().client(a.settings.password, a.settings.apiKey)
+	if err != nil || c == nil || !c.APIKeyOnly() || c.ServerURL() != "http://oidc.test" {
+		t.Fatalf("got client %v, err %v", c, err)
+	}
+}
+
 // Frames of the Settings window.
 
 func init() {
 	addFrames(
 		frameScreen{"settings-empty", settingsWidth, settingsHeight, settingsScreen(nil), nil},
 		frameScreen{"settings-connected", settingsWidth, settingsHeight, settingsScreen(settingsConnected), nil},
+		frameScreen{"settings-apikey", settingsWidth, settingsHeight, settingsScreen(settingsAPIKeyConnected), nil},
 		frameScreen{"settings-connecting", settingsWidth, settingsHeight, settingsScreen(settingsTyped(func(a *testApp) {
 			a.settings.connecting.Set(true)
 		})), nil},
@@ -531,7 +694,23 @@ func settingsConnected(t *testing.T, a *testApp) {
 	t.Helper()
 	a.settings.current.Set(frameSettings)
 	a.settings.password = framePassword
-	client, err := frameSettings.client(framePassword)
+	client, err := frameSettings.client(framePassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.client.Store(client)
+	a.libState.Set(libraryState{configured: true})
+	a.setLibrary(fakeLibrary(172))
+	a.resetSettingsForm()
+}
+
+// settingsAPIKeyConnected is the app connected with an OpenSubsonic API key.
+func settingsAPIKeyConnected(t *testing.T, a *testApp) {
+	t.Helper()
+	st := settings{Server: frameSettings.Server, OutputDevice: frameSettings.OutputDevice, MatchRate: frameSettings.MatchRate}
+	a.settings.current.Set(st)
+	a.settings.apiKey = "not-a-real-api-key"
+	client, err := st.client("", a.settings.apiKey)
 	if err != nil {
 		t.Fatal(err)
 	}

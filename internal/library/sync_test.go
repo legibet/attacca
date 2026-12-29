@@ -115,3 +115,78 @@ func TestSyncRejectsInconsistentDownload(t *testing.T) {
 		})
 	}
 }
+
+// API-key-only clients sync through OpenSubsonic endpoints, degrade missing
+// native-only tags cleanly, and round-trip through the disk cache.
+func TestSyncOpenSubsonicFallback(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "password login disabled", http.StatusForbidden)
+	})
+	mux.HandleFunc("/rest/getAlbumList2", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status": "ok",
+				"albumList2": map[string]any{
+					"album": []map[string]any{
+						{"id": "al1", "name": "Goldberg Variations", "artist": "Glenn Gould", "artistId": "gould"},
+					},
+				},
+			},
+		})
+	})
+	mux.HandleFunc("/rest/getAlbum", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status": "ok",
+				"album": map[string]any{
+					"id":      "al1",
+					"name":    "Goldberg Variations",
+					"artists": []map[string]any{{"id": "gould", "name": "Glenn Gould"}},
+					"year":    1981,
+					"song": []map[string]any{
+						{"id": "tr1", "title": "Aria", "albumId": "al1", "discNumber": 1, "track": 1, "duration": 185, "suffix": "flac"},
+					},
+				},
+			},
+		})
+	})
+	mux.HandleFunc("/rest/getArtists", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status": "ok",
+				"artists": map[string]any{
+					"index": []map[string]any{{
+						"name":   "G",
+						"artist": []map[string]any{{"id": "gould", "name": "Glenn Gould", "sortName": "Gould, Glenn"}},
+					}},
+				},
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c, err := navidrome.NewWithAPIKey(srv.URL, "nd-api-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := Sync(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Albums) != 1 || l.Album("al1").TrackCount() != 1 || l.User != "" {
+		t.Fatalf("unexpected synced library: %d albums, user %q", len(l.Albums), l.User)
+	}
+	path := filepath.Join(t.TempDir(), "library.cache")
+	if err := l.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := Load(path, l.ServerURL, l.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cached.Performers) != 1 || cached.Performers[0].SortName != "Gould, Glenn" {
+		t.Errorf("cached performers = %+v", cached.Performers)
+	}
+}

@@ -226,7 +226,7 @@ func Run() error {
 		a.settings.path = appDir(mygo.PathUserData, "settings.json")
 		a.settings.secrets = mygo.Secrets
 		a.loadSettings()
-		client, err := a.settings.current.Peek().client(a.settings.password)
+		client, err := a.settings.current.Peek().client(a.settings.password, a.settings.apiKey)
 		if err != nil {
 			log.Printf("attacca: %v", err)
 			a.libState.Set(libraryState{configured: true, err: err})

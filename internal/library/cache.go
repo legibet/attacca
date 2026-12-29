@@ -41,43 +41,49 @@ type cacheBody struct {
 // either a complete library or an error, never a partial library. A download
 // whose albums and songs do not fit together fails too.
 func Sync(ctx context.Context, c *navidrome.Client) (*Library, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var (
-		wg      sync.WaitGroup
-		mu      sync.Mutex
-		failure error // the first download to fail, which cancels the others
 		albums  []navidrome.Album
 		songs   []navidrome.Song
 		artists []navidrome.Artist
+		failure error
 	)
-	fail := func(err error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if failure == nil {
-			failure = err
-			cancel()
+	if c.APIKeyOnly() {
+		albums, songs, artists, failure = c.SubsonicLibrary(ctx)
+	} else {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var (
+			wg sync.WaitGroup
+			mu sync.Mutex
+		)
+		fail := func(err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if failure == nil {
+				failure = err
+				cancel()
+			}
 		}
+		wg.Go(func() {
+			var err error
+			if albums, err = c.Albums(ctx); err != nil {
+				fail(err)
+			}
+		})
+		wg.Go(func() {
+			var err error
+			if songs, err = c.Songs(ctx); err != nil {
+				fail(err)
+			}
+		})
+		wg.Go(func() {
+			var err error
+			if artists, err = c.Artists(ctx); err != nil {
+				fail(err)
+			}
+		})
+		wg.Wait()
 	}
-	wg.Go(func() {
-		var err error
-		if albums, err = c.Albums(ctx); err != nil {
-			fail(err)
-		}
-	})
-	wg.Go(func() {
-		var err error
-		if songs, err = c.Songs(ctx); err != nil {
-			fail(err)
-		}
-	})
-	wg.Go(func() {
-		var err error
-		if artists, err = c.Artists(ctx); err != nil {
-			fail(err)
-		}
-	})
-	wg.Wait()
 	if failure != nil {
 		return nil, fmt.Errorf("library: sync: %w", failure)
 	}

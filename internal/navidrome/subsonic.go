@@ -14,21 +14,32 @@ import (
 	"time"
 )
 
-// subsonicURL builds the URL of a Subsonic endpoint with token authentication.
+// subsonicURL builds the URL of a Subsonic endpoint with authentication.
+// When an OpenSubsonic API key is configured, it authenticates with apiKey;
+// otherwise it uses the legacy MD5-salted password token.
 func (c *Client) subsonicURL(endpoint string, params url.Values) string {
-	sum := md5.Sum([]byte(c.password + c.salt))
 	q := url.Values{
-		"u": {c.user},
-		"t": {hex.EncodeToString(sum[:])},
-		"s": {c.salt},
 		"v": {"1.16.1"},
 		"c": {"attacca"},
 		"f": {"json"},
+	}
+	if c.apiKey != "" {
+		q.Set("apiKey", c.apiKey)
+	} else {
+		sum := md5.Sum([]byte(c.password + c.salt))
+		q.Set("u", c.user)
+		q.Set("t", hex.EncodeToString(sum[:]))
+		q.Set("s", c.salt)
 	}
 	maps.Copy(q, params)
 	u := c.base.JoinPath("rest", endpoint)
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// Ping validates Subsonic connectivity and credentials via /rest/ping.
+func (c *Client) Ping(ctx context.Context) error {
+	return c.callSubsonic(ctx, "ping", nil, nil)
 }
 
 // StreamURL returns the URL of a song's original file. It asks for
@@ -58,6 +69,16 @@ func (c *Client) Star(ctx context.Context, ids ...string) error {
 // Unstar removes songs, albums or artists from the favorites.
 func (c *Client) Unstar(ctx context.Context, ids ...string) error {
 	return c.callSubsonic(ctx, "unstar", url.Values{"id": ids}, nil)
+}
+
+// StarAlbums marks albums as favorites using the Subsonic albumId parameter.
+func (c *Client) StarAlbums(ctx context.Context, albumIDs ...string) error {
+	return c.callSubsonic(ctx, "star", url.Values{"albumId": albumIDs}, nil)
+}
+
+// UnstarAlbums removes albums from the favorites using the Subsonic albumId parameter.
+func (c *Client) UnstarAlbums(ctx context.Context, albumIDs ...string) error {
+	return c.callSubsonic(ctx, "unstar", url.Values{"albumId": albumIDs}, nil)
 }
 
 // NowPlaying reports that a song has started playing.
@@ -97,17 +118,20 @@ func (c *Client) ScanStatus(ctx context.Context) (ScanStatus, error) {
 func (c *Client) callSubsonic(ctx context.Context, endpoint string, params url.Values, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.subsonicURL(endpoint, params), nil)
 	if err != nil {
-		return fmt.Errorf("navidrome: %s: %w", endpoint, err)
+		return fmt.Errorf("navidrome: %s: %w", endpoint, c.redactURLError(endpoint, err))
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// Keep the URL out of the error: it carries the authentication token.
-		if ue, ok := errors.AsType[*url.Error](err); ok {
-			err = ue.Err
-		}
-		return fmt.Errorf("navidrome: %s: %w", endpoint, err)
+		// Keep the query string out of the error: it carries the authentication token or API key.
+		return fmt.Errorf("navidrome: %s: %w", endpoint, c.redactURLError(endpoint, err))
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		if c.apiKey != "" {
+			return fmt.Errorf("navidrome: %s: %w", endpoint, ErrInvalidAPIKey)
+		}
+		return fmt.Errorf("navidrome: %s: %w", endpoint, ErrUnauthorized)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("navidrome: %s: %w", endpoint, statusError(resp))
 	}
@@ -129,6 +153,15 @@ func (c *Client) callSubsonic(ctx context.Context, endpoint string, params url.V
 		return fmt.Errorf("navidrome: %s: decode response: %w", endpoint, err)
 	}
 	if status.Status != "ok" {
+		switch status.Error.Code {
+		case 44:
+			return fmt.Errorf("navidrome: %s: %w: subsonic error %d: %s", endpoint, ErrInvalidAPIKey, status.Error.Code, status.Error.Message)
+		case 40:
+			if c.apiKey != "" {
+				return fmt.Errorf("navidrome: %s: %w: subsonic error %d: %s", endpoint, ErrInvalidAPIKey, status.Error.Code, status.Error.Message)
+			}
+			return fmt.Errorf("navidrome: %s: %w: subsonic error %d: %s", endpoint, ErrUnauthorized, status.Error.Code, status.Error.Message)
+		}
 		return fmt.Errorf("navidrome: %s: subsonic error %d: %s", endpoint, status.Error.Code, status.Error.Message)
 	}
 	if out != nil {
@@ -137,4 +170,16 @@ func (c *Client) callSubsonic(ctx context.Context, endpoint string, params url.V
 		}
 	}
 	return nil
+}
+
+// redactURLError strips query parameters from any *url.Error so credentials
+// (apiKey, t, s) never appear in errors, logs, or UI toasts, while preserving
+// *url.Error for callers that classify network failures.
+func (c *Client) redactURLError(endpoint string, err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		redacted := *ue
+		redacted.URL = c.base.JoinPath("rest", endpoint).String()
+		return &redacted
+	}
+	return err
 }

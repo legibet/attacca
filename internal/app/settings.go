@@ -45,13 +45,27 @@ type settings struct {
 	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
 }
 
-// client returns a client for the server logging in with password, or nil
-// when no server is set up.
-func (s settings) client(password string) (*navidrome.Client, error) {
-	if s.Server == "" || s.User == "" || password == "" {
+// client returns a client for the server logging in with password and/or
+// OpenSubsonic API key, or nil when no server credentials are set up.
+func (s settings) client(password, apiKey string) (*navidrome.Client, error) {
+	if s.Server == "" {
 		return nil, nil
 	}
-	return navidrome.New(s.Server, s.User, password)
+	switch {
+	case s.User != "" && password != "":
+		c, err := navidrome.New(s.Server, s.User, password)
+		if err != nil {
+			return nil, err
+		}
+		if apiKey != "" {
+			c = c.WithAPIKey(apiKey)
+		}
+		return c, nil
+	case apiKey != "":
+		return navidrome.NewWithAPIKey(s.Server, apiKey)
+	default:
+		return nil, nil
+	}
 }
 
 // outputOptions returns the output the player plays on.
@@ -73,6 +87,16 @@ func passwordKey(server, user string) string {
 	return user + "@" + strings.TrimRight(server, "/")
 }
 
+// apiKeySecretKey is the Keychain's name of the OpenSubsonic API key for
+// server (and user when set), kept separate from passwordKey.
+func apiKeySecretKey(server, user string) string {
+	base := strings.TrimRight(server, "/")
+	if user == "" {
+		return "apikey@" + base
+	}
+	return "apikey:" + user + "@" + base
+}
+
 // connectTimeout is how long Connect waits for the server.
 const connectTimeout = 15 * time.Second
 
@@ -83,10 +107,11 @@ type settingsModel struct {
 	// file is what the settings file holds, and current the settings the
 	// app runs with: the file's, or the environment's where it sets them,
 	// and since then the changes made in the window and the sidebar's
-	// width. password is the current password.
+	// width. password and apiKey are the current credentials.
 	file     settings
 	current  *ui.Signal[settings]
 	password string
+	apiKey   string
 	// envDevice is the output device ATTACCA_AUDIO_DEVICE names, "" for
 	// none.
 	envDevice string
@@ -103,15 +128,15 @@ type settingsModel struct {
 
 // settingsForm is what the window's fields hold.
 type settingsForm struct {
-	server, user, password *ui.Signal[string]
-	matchRate              *ui.Signal[bool]
+	server, user, password, apiKey *ui.Signal[string]
+	matchRate                      *ui.Signal[bool]
 }
 
 func newSettingsModel() settingsModel {
 	return settingsModel{
 		current: ui.NewSignal(settings{}),
 		form: settingsForm{
-			server: ui.NewSignal(""), user: ui.NewSignal(""), password: ui.NewSignal(""),
+			server: ui.NewSignal(""), user: ui.NewSignal(""), password: ui.NewSignal(""), apiKey: ui.NewSignal(""),
 			matchRate: ui.NewSignal(false),
 		},
 		outputs:    ui.NewSignalFunc[[]output.Info](nil, nil),
@@ -121,8 +146,8 @@ func newSettingsModel() settingsModel {
 }
 
 // loadSettings reads the settings file, puts the environment variables
-// that are set in the place of their settings, and reads the password from
-// the Keychain unless NAVIDROME_PASS gives it. Main thread.
+// that are set in the place of their settings, and reads the password and
+// API key from the Keychain unless the environment gives them. Main thread.
 func (a *App) loadSettings() {
 	s := &a.settings
 	if s.path != "" {
@@ -142,6 +167,7 @@ func (a *App) loadSettings() {
 		{"NAVIDROME_URL", &current.Server},
 		{"NAVIDROME_USER", &current.User},
 		{"NAVIDROME_PASS", &s.password},
+		{"NAVIDROME_API_KEY", &s.apiKey},
 		{"ATTACCA_AUDIO_DEVICE", &current.OutputDevice},
 	} {
 		if v := os.Getenv(env.name); v != "" {
@@ -157,6 +183,15 @@ func (a *App) loadSettings() {
 			s.password = string(pw)
 		case !errors.Is(err, mygo.ErrSecretNotFound):
 			log.Printf("attacca: read the password: %v", err)
+		}
+	}
+	if s.apiKey == "" && current.Server != "" {
+		key, err := s.secrets.Get(apiKeySecretKey(current.Server, current.User))
+		switch {
+		case err == nil:
+			s.apiKey = string(key)
+		case !errors.Is(err, mygo.ErrSecretNotFound):
+			log.Printf("attacca: read the API key: %v", err)
 		}
 	}
 }
@@ -228,13 +263,19 @@ func (a *App) settingsView() {
 	})
 }
 
-// serverSettings is the server's group: the address, the user name and
-// the password, Connect, and the status of the connection.
+// serverSettings is the server's group: the address, the user name,
+// the password, the optional OpenSubsonic API key, Connect, and the status
+// of the connection.
 func (a *App) serverSettings() {
 	m := &a.settings
 	f := m.form
 	ready := func() bool {
-		return !m.connecting.Get() && strings.TrimSpace(f.server.Get()) != "" && strings.TrimSpace(f.user.Get()) != "" && f.password.Get() != ""
+		if m.connecting.Get() || strings.TrimSpace(f.server.Get()) == "" {
+			return false
+		}
+		hasPassword := strings.TrimSpace(f.user.Get()) != "" && f.password.Get() != ""
+		hasAPIKey := strings.TrimSpace(f.apiKey.Get()) != ""
+		return hasPassword || hasAPIKey
 	}
 	settingRow("Address", func(label ui.Element) {
 		in := textField(f.server).Placeholder("https://music.example.com").OnSubmit(a.connect)
@@ -248,6 +289,9 @@ func (a *App) serverSettings() {
 	})
 	settingRow("Password", func(label ui.Element) {
 		textField(f.password).Password(true).OnSubmit(a.connect).LabelledBy(label).Style(s.Grow(1))
+	})
+	settingRow("API key", func(label ui.Element) {
+		textField(f.apiKey).Password(true).Placeholder("Optional, or instead of password").OnSubmit(a.connect).LabelledBy(label).Style(s.Grow(1))
 	})
 	settingRow("", func(ui.Element) {
 		status := ui.NewMemo(a.serverStatus)
@@ -285,14 +329,18 @@ func (a *App) serverStatus() serverLine {
 	if u, err := url.Parse(where); err == nil {
 		where = u.Host
 	}
+	connectedAs := "Connected to " + where
+	if client.User() != "" {
+		connectedAs += " as " + client.User()
+	}
 	lib, st := a.lib.Get(), a.libState.Get()
 	switch {
 	case st.err != nil:
 		return serverLine{cmp.Or(connectionError(st.err), "Couldn’t load the library from "+where+"."), true}
 	case lib == nil:
-		return serverLine{text: "Connected to " + where + " as " + client.User() + " · loading the library…"}
+		return serverLine{text: connectedAs + " · loading the library…"}
 	}
-	return serverLine{text: "Connected to " + where + " as " + client.User() + " · " + plural(len(lib.Albums), "album")}
+	return serverLine{text: connectedAs + " · " + plural(len(lib.Albums), "album")}
 }
 
 // audioSettings is the audio output's group: the device, and whether its
@@ -388,19 +436,37 @@ func (a *App) resetSettingsForm() {
 	f.server.Set(current.Server)
 	f.user.Set(current.User)
 	f.password.Set(s.password)
+	f.apiKey.Set(s.apiKey)
 	s.failure.Set("")
 }
 
-// connect logs in with the server fields, off the main thread. Main thread.
+// connect verifies the server fields, off the main thread. Main thread.
 func (a *App) connect() {
 	s := &a.settings
 	f := s.form
-	server, user, password := strings.TrimSpace(f.server.Peek()), strings.TrimSpace(f.user.Peek()), f.password.Peek()
-	if s.connecting.Peek() || server == "" || user == "" || password == "" {
+	server := strings.TrimSpace(f.server.Peek())
+	user := strings.TrimSpace(f.user.Peek())
+	password := f.password.Peek()
+	apiKey := strings.TrimSpace(f.apiKey.Peek())
+	hasPassword := user != "" && password != ""
+	hasAPIKey := apiKey != ""
+	if s.connecting.Peek() || server == "" || (!hasPassword && !hasAPIKey) {
 		return
 	}
 	s.failure.Set("")
-	client, err := navidrome.New(server, user, password)
+	var (
+		client *navidrome.Client
+		err    error
+	)
+	if hasPassword {
+		client, err = navidrome.New(server, user, password)
+		if err == nil && hasAPIKey {
+			client = client.WithAPIKey(apiKey)
+		}
+	} else {
+		password = ""
+		client, err = navidrome.NewWithAPIKey(server, apiKey)
+	}
 	if err != nil {
 		s.failure.Set("Start the address with http:// or https://.")
 		return
@@ -408,21 +474,28 @@ func (a *App) connect() {
 	s.connecting.Set(true)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
-		err := client.Login(ctx)
+		var err error
+		if client.APIKeyOnly() {
+			err = client.Ping(ctx)
+		} else {
+			err = client.Login(ctx)
+			if err == nil && hasAPIKey {
+				err = client.Ping(ctx)
+			}
+		}
 		cancel()
-		a.post(func() { a.connected(client, password, err) })
+		a.post(func() { a.connected(client, password, apiKey, err) })
 	}()
 }
 
-// connected follows a Connect's login. A login that failed changes
-// nothing but the window. One that succeeded saves the password, then the
-// server and the user name, and replaces the app's client, downloading
-// its library again unless one is shown and up to date. When it is
-// another server or another user, the queue, the saved session and the
-// library shown go first, and the new client takes its place once the
-// player has stopped, so that nothing of the old queue reaches the new
-// server. Main thread.
-func (a *App) connected(client *navidrome.Client, password string, err error) {
+// connected follows a Connect's verification. A failure changes nothing
+// but the window. Success saves the credentials in the Keychain, then the
+// server and user name, and replaces the app's client, downloading its
+// library again unless one is shown and up to date. When it is another
+// server or another account, the queue, the saved session and the library
+// shown go first, and the new client takes its place once the player has
+// stopped, so that nothing of the old queue reaches the new server. Main thread.
+func (a *App) connected(client *navidrome.Client, password, apiKey string, err error) {
 	s := &a.settings
 	if err != nil {
 		s.connecting.Set(false)
@@ -432,10 +505,25 @@ func (a *App) connected(client *navidrome.Client, password string, err error) {
 	current := s.current.Peek()
 	same := strings.TrimRight(current.Server, "/") == client.ServerURL() && current.User == client.User()
 	server := func(st *settings) { st.Server, st.User = client.ServerURL(), client.User() }
-	// The file names the server only once the Keychain holds its password.
-	if err := s.secrets.Set(passwordKey(client.ServerURL(), client.User()), []byte(password)); err != nil {
-		log.Printf("attacca: save the password: %v", err)
-		s.failure.Set("Connected, but the password couldn’t be saved.")
+	// The file names the server only once the Keychain holds its credentials.
+	var secretErr error
+	var secretFailure string
+	if password != "" {
+		if err := s.secrets.Set(passwordKey(client.ServerURL(), client.User()), []byte(password)); err != nil {
+			log.Printf("attacca: save the password: %v", err)
+			secretErr = err
+			secretFailure = "Connected, but the password couldn’t be saved."
+		}
+	}
+	if secretErr == nil && (apiKey != "" || (same && s.apiKey != "")) {
+		if err := s.secrets.Set(apiKeySecretKey(client.ServerURL(), client.User()), []byte(apiKey)); err != nil {
+			log.Printf("attacca: save the API key: %v", err)
+			secretErr = err
+			secretFailure = "Connected, but the API key couldn’t be saved."
+		}
+	}
+	if secretErr != nil {
+		s.failure.Set(secretFailure)
 		server(&current)
 		s.current.Set(current)
 	} else if err := a.saveSettings(server); err != nil {
@@ -443,6 +531,7 @@ func (a *App) connected(client *navidrome.Client, password string, err error) {
 		s.failure.Set("Connected, but the settings couldn’t be saved.")
 	}
 	s.password = password
+	s.apiKey = apiKey
 	if same {
 		s.connecting.Set(false)
 		a.client.Store(client)
@@ -507,6 +596,10 @@ func loginError(err error) string {
 // error.
 func connectionError(err error) string {
 	switch {
+	case errors.Is(err, navidrome.ErrPasswordLoginDisabled):
+		return "Password login is disabled on this server. Use an OpenSubsonic API key instead."
+	case errors.Is(err, navidrome.ErrInvalidAPIKey):
+		return "Invalid API key."
 	case errors.Is(err, navidrome.ErrUnauthorized):
 		return "Wrong user name or password."
 	case errors.As(err, new(*url.Error)):

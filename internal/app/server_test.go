@@ -231,7 +231,7 @@ func newScanServer(t *testing.T, lastScan time.Time, names ...string) *scanServe
 			<-hold
 		}
 		s.mu.Lock()
-		s.starred[r.URL.Query().Get("id")] = true
+		s.starred[r.URL.Query().Get("albumId")] = true
 		s.mu.Unlock()
 		_, _ = w.Write([]byte(`{"subsonic-response":{"status":"ok"}}`))
 	})

@@ -27,12 +27,20 @@ const pageSize = 500
 // ErrUnauthorized reports that the server rejected the user name or password.
 var ErrUnauthorized = errors.New("navidrome: invalid user name or password")
 
+// ErrInvalidAPIKey reports that the server rejected the OpenSubsonic API key.
+var ErrInvalidAPIKey = errors.New("navidrome: invalid API key")
+
+// ErrPasswordLoginDisabled reports that the server rejected password login on
+// /auth/login (for example, when HidePasswordLogin is enabled for OIDC SSO).
+var ErrPasswordLoginDisabled = errors.New("navidrome: password login is disabled")
+
 // Client talks to one Navidrome server as one user. It is safe for
 // concurrent use.
 type Client struct {
 	base     *url.URL
 	user     string
 	password string
+	apiKey   string
 	// salt is the Subsonic token's salt, drawn once per client.
 	salt string
 	http *http.Client
@@ -44,15 +52,12 @@ type Client struct {
 // New returns a client for the server at serverURL, e.g.
 // "http://music.local:4533". It does not contact the server.
 func New(serverURL, user, password string) (*Client, error) {
-	u, err := url.Parse(strings.TrimRight(serverURL, "/"))
+	u, err := parseServerURL(serverURL)
 	if err != nil {
-		return nil, fmt.Errorf("navidrome: parse server URL: %w", err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
-		return nil, fmt.Errorf("navidrome: server URL %q needs an http or https scheme and a host", serverURL)
+		return nil, err
 	}
 	salt := make([]byte, 8)
-	rand.Read(salt)
+	_, _ = rand.Read(salt)
 	return &Client{
 		base:     u,
 		user:     user,
@@ -60,6 +65,51 @@ func New(serverURL, user, password string) (*Client, error) {
 		salt:     hex.EncodeToString(salt),
 		http:     &http.Client{Timeout: 60 * time.Second},
 	}, nil
+}
+
+// NewWithAPIKey returns a client that authenticates solely with an OpenSubsonic
+// API key. It uses /rest/ping to validate credentials and OpenSubsonic
+// endpoints to sync the library without calling /auth/login or /api/*.
+func NewWithAPIKey(serverURL, apiKey string) (*Client, error) {
+	u, err := parseServerURL(serverURL)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{
+		base:   u,
+		apiKey: apiKey,
+		http:   &http.Client{Timeout: 60 * time.Second},
+	}, nil
+}
+
+func parseServerURL(serverURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimRight(serverURL, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("navidrome: parse server URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		return nil, fmt.Errorf("navidrome: server URL %q needs an http or https scheme and a host", serverURL)
+	}
+	return u, nil
+}
+
+// WithAPIKey returns a copy of c configured to use apiKey for /rest/* calls
+// while keeping c's password credentials for native /api/* calls.
+func (c *Client) WithAPIKey(apiKey string) *Client {
+	return &Client{
+		base:     c.base,
+		user:     c.user,
+		password: c.password,
+		apiKey:   apiKey,
+		salt:     c.salt,
+		http:     c.http,
+	}
+}
+
+// APIKeyOnly reports whether the client authenticates solely with an
+// OpenSubsonic API key and has no password for native /api/* endpoints.
+func (c *Client) APIKeyOnly() bool {
+	return c.apiKey != "" && c.password == ""
 }
 
 // ServerURL returns the server address the client was created with,
@@ -87,6 +137,9 @@ func (c *Client) Login(ctx context.Context) error {
 	if resp.StatusCode == http.StatusUnauthorized {
 		return ErrUnauthorized
 	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusMethodNotAllowed {
+		return fmt.Errorf("%w: %w", ErrPasswordLoginDisabled, statusError(resp))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("navidrome: login: %w", statusError(resp))
 	}
@@ -106,17 +159,30 @@ func (c *Client) Login(ctx context.Context) error {
 }
 
 // Albums returns every album whose files are present, in ID order.
+// In API-key-only mode it falls back to paginated OpenSubsonic getAlbumList2.
 func (c *Client) Albums(ctx context.Context) ([]Album, error) {
+	if c.APIKeyOnly() {
+		return c.subsonicAlbums(ctx)
+	}
 	return list[Album](ctx, c, "album")
 }
 
 // Songs returns every song whose file is present, in ID order.
+// In API-key-only mode it falls back to OpenSubsonic getAlbumList2 + getAlbum.
 func (c *Client) Songs(ctx context.Context) ([]Song, error) {
+	if c.APIKeyOnly() {
+		_, songs, err := c.subsonicAlbumsAndSongs(ctx)
+		return songs, err
+	}
 	return list[Song](ctx, c, "song")
 }
 
 // Artists returns every artist whose files are present, in ID order.
+// In API-key-only mode it falls back to OpenSubsonic getArtists.
 func (c *Client) Artists(ctx context.Context) ([]Artist, error) {
+	if c.APIKeyOnly() {
+		return c.subsonicArtists(ctx)
+	}
 	return list[Artist](ctx, c, "artist")
 }
 

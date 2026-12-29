@@ -108,7 +108,7 @@ A cross-album works view is deferred because it relies on exact work-name matchi
 
 ### Settings
 
-- Separate window (`Cmd+,` / `Ctrl+,`) with Server (address, user, password; saved only after a successful login) and, on macOS only, Audio (output device and sample-rate matching, off by default).
+- Separate window (`Cmd+,` / `Ctrl+,`) with Server (address, user, password, optional OpenSubsonic API key; saved only after a successful connection) and, on macOS only, Audio (output device and sample-rate matching, off by default).
 
 ## Visual Language
 

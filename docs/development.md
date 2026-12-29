@@ -15,6 +15,7 @@ When set, these override saved settings for the session and are never written to
 | `NAVIDROME_URL` | Server URL |
 | `NAVIDROME_USER` | User name |
 | `NAVIDROME_PASS` | Password |
+| `NAVIDROME_API_KEY` | OpenSubsonic API key |
 | `ATTACCA_AUDIO_DEVICE` | macOS output device UID, or `null` to play silently on a clock |
 
 ## Checks and Tests

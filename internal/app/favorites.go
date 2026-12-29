@@ -58,9 +58,9 @@ func (a *App) sendFavorite() {
 	go func() {
 		var err error
 		if w.on {
-			err = w.client.Star(context.Background(), w.albumID)
+			err = w.client.StarAlbums(context.Background(), w.albumID)
 		} else {
-			err = w.client.Unstar(context.Background(), w.albumID)
+			err = w.client.UnstarAlbums(context.Background(), w.albumID)
 		}
 		a.post(func() {
 			a.favoriteWrites = a.favoriteWrites[1:]

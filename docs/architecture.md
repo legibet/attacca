@@ -33,8 +33,8 @@ assets/icon/build.py     generates the Icon Composer layers and fallback PNG
 
 Attacca uses two Navidrome APIs:
 
-- **Navidrome native API** (`/auth/login`, `/api/album`, `/api/song`, `/api/artist`, always with `missing=false`): loads the library because only it exposes participant roles, artist sort names, and raw tags. Because this API is undocumented and subject to change, all calls stay inside `internal/navidrome`.
-- **Subsonic API**: serves raw audio streams (`format=raw`, preventing server-side transcoding), cover art, favorites, and play reporting.
+- **Navidrome native API** (`/auth/login`, `/api/album`, `/api/song`, `/api/artist`, always with `missing=false`): used by default when password credentials are configured because only it exposes participant roles, artist sort names, and raw tags. Because this API is undocumented and subject to change, all calls stay inside `internal/navidrome`.
+- **Subsonic / OpenSubsonic API**: serves raw audio streams (`format=raw`, preventing server-side transcoding), cover art, album favorites (`albumId`), play reporting, and `/rest/ping` credential validation. Supports OpenSubsonic `apiKey` authentication alongside legacy MD5-salted password tokens. When configured in API-key-only mode (for example on OIDC-only servers with `HidePasswordLogin`), library sync falls back to paginated `/rest/getAlbumList2`, bounded concurrent `/rest/getAlbum`, and `/rest/getArtists`.
 
 ### Local-first caching and refresh
 

@@ -490,9 +490,9 @@ const (
 
 var settingsHeight float32 = func() float32 {
 	if onMac {
-		return 340
+		return 376
 	}
-	return 218
+	return 254
 }()
 
 // Motion. Only pointer actions animate; keyboard changes are instant and
