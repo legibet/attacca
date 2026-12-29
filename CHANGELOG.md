@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- When the library fails to load, the page says why in plain words and offers **Try again** and **Open Settings**.
+- Filtering albums, composers, performers, genres, and labels is faster in large libraries.
+- Built with Go 1.27.5, which fixes security issues in its networking and JSON code.
+
 ## 0.2.0
 
 - Attacca now updates itself: it checks for new versions daily, shows what changed, and installs after you confirm. **Check for Updates…** is in the app menu on macOS and in Help on Linux and Windows. Copies from the `.deb` and `.rpm` packages still update through a new package.
