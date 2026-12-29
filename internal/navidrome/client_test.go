@@ -1,7 +1,6 @@
 package navidrome
 
 import (
-	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
@@ -82,7 +81,7 @@ func newTestClient(t *testing.T, f *fakeServer, password string) *Client {
 func TestSongsPagesThroughWholeList(t *testing.T) {
 	f := &fakeServer{n: 1234}
 	c := newTestClient(t, f, "p")
-	songs, err := c.Songs(context.Background())
+	songs, err := c.Songs(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +110,7 @@ func TestSongsPagesThroughWholeList(t *testing.T) {
 
 func TestListFailsWhenTotalDoesNotMatch(t *testing.T) {
 	c := newTestClient(t, &fakeServer{n: 10, lie: true}, "p")
-	if _, err := c.Songs(context.Background()); err == nil {
+	if _, err := c.Songs(t.Context()); err == nil {
 		t.Fatal("got a partial list without an error")
 	}
 }
@@ -119,7 +118,7 @@ func TestListFailsWhenTotalDoesNotMatch(t *testing.T) {
 func TestExpiredTokenLogsInAgain(t *testing.T) {
 	f := &fakeServer{n: 3}
 	c := newTestClient(t, f, "p")
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := c.Songs(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +137,7 @@ func TestExpiredTokenLogsInAgain(t *testing.T) {
 
 func TestWrongPassword(t *testing.T) {
 	c := newTestClient(t, &fakeServer{n: 3}, "wrong")
-	_, err := c.Songs(context.Background())
+	_, err := c.Songs(t.Context())
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("got %v, want ErrUnauthorized", err)
 	}
@@ -200,7 +199,7 @@ func TestScanStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.ScanStatus(context.Background())
+	got, err := c.ScanStatus(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +278,7 @@ func TestPingAndAuthErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := okClient.Ping(context.Background()); err != nil {
+	if err := okClient.Ping(t.Context()); err != nil {
 		t.Fatalf("Ping with valid key failed: %v", err)
 	}
 
@@ -287,11 +286,11 @@ func TestPingAndAuthErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := badClient.Ping(context.Background()); !errors.Is(err, ErrInvalidAPIKey) {
+	if err := badClient.Ping(t.Context()); !errors.Is(err, ErrInvalidAPIKey) {
 		t.Fatalf("Ping with subsonic code 44: got %v, want ErrInvalidAPIKey", err)
 	}
 	mode = "http401"
-	if err := badClient.Ping(context.Background()); !errors.Is(err, ErrInvalidAPIKey) {
+	if err := badClient.Ping(t.Context()); !errors.Is(err, ErrInvalidAPIKey) {
 		t.Fatalf("Ping with HTTP 401: got %v, want ErrInvalidAPIKey", err)
 	}
 }
@@ -306,7 +305,7 @@ func TestLoginPasswordDisabled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := c.Login(context.Background()); !errors.Is(err, ErrPasswordLoginDisabled) {
+		if err := c.Login(t.Context()); !errors.Is(err, ErrPasswordLoginDisabled) {
 			t.Errorf("status %d: got %v, want ErrPasswordLoginDisabled", code, err)
 		}
 	}
@@ -328,10 +327,10 @@ func TestStarAndUnstarAlbumsQueryParams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.StarAlbums(context.Background(), "al1", "al2"); err != nil {
+	if err := c.StarAlbums(t.Context(), "al1", "al2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.UnstarAlbums(context.Background(), "al1"); err != nil {
+	if err := c.UnstarAlbums(t.Context(), "al1"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"/rest/star=al1,al2", "/rest/unstar=al1"}
@@ -351,14 +350,14 @@ func TestSubsonicErrorsRedactCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.Ping(context.Background())
+	err = c.Ping(t.Context())
 	if err == nil {
 		t.Fatal("expected network error")
 	}
 	if strings.Contains(err.Error(), secretKey) || strings.Contains(err.Error(), "apiKey=") {
 		t.Errorf("error leaked API key: %v", err)
 	}
-	if !errors.As(err, new(*url.Error)) {
+	if _, ok := errors.AsType[*url.Error](err); !ok {
 		t.Errorf("error lost *url.Error classification: %T (%v)", err, err)
 	}
 
@@ -366,7 +365,7 @@ func TestSubsonicErrorsRedactCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = pwClient.Ping(context.Background())
+	err = pwClient.Ping(t.Context())
 	if err == nil {
 		t.Fatal("expected network error")
 	}
@@ -490,7 +489,7 @@ func TestSubsonicLibraryFallbackSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	albums, songs, artists, err := c.SubsonicLibrary(context.Background())
+	albums, songs, artists, err := c.SubsonicLibrary(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

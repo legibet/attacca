@@ -602,7 +602,8 @@ func connectionError(err error) string {
 		return "Invalid API key."
 	case errors.Is(err, navidrome.ErrUnauthorized):
 		return "Wrong user name or password."
-	case errors.As(err, new(*url.Error)):
+	}
+	if _, ok := errors.AsType[*url.Error](err); ok {
 		return "Can’t reach the server at this address."
 	}
 	return ""
