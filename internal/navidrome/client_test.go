@@ -1,7 +1,6 @@
 package navidrome
 
 import (
-	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
@@ -80,7 +79,7 @@ func newTestClient(t *testing.T, f *fakeServer, password string) *Client {
 func TestSongsPagesThroughWholeList(t *testing.T) {
 	f := &fakeServer{n: 1234}
 	c := newTestClient(t, f, "p")
-	songs, err := c.Songs(context.Background())
+	songs, err := c.Songs(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +108,7 @@ func TestSongsPagesThroughWholeList(t *testing.T) {
 
 func TestListFailsWhenTotalDoesNotMatch(t *testing.T) {
 	c := newTestClient(t, &fakeServer{n: 10, lie: true}, "p")
-	if _, err := c.Songs(context.Background()); err == nil {
+	if _, err := c.Songs(t.Context()); err == nil {
 		t.Fatal("got a partial list without an error")
 	}
 }
@@ -117,7 +116,7 @@ func TestListFailsWhenTotalDoesNotMatch(t *testing.T) {
 func TestExpiredTokenLogsInAgain(t *testing.T) {
 	f := &fakeServer{n: 3}
 	c := newTestClient(t, f, "p")
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := c.Songs(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +135,7 @@ func TestExpiredTokenLogsInAgain(t *testing.T) {
 
 func TestWrongPassword(t *testing.T) {
 	c := newTestClient(t, &fakeServer{n: 3}, "wrong")
-	_, err := c.Songs(context.Background())
+	_, err := c.Songs(t.Context())
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("got %v, want ErrUnauthorized", err)
 	}
@@ -198,7 +197,7 @@ func TestScanStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.ScanStatus(context.Background())
+	got, err := c.ScanStatus(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,6 @@
 package library
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -54,7 +53,7 @@ func TestSync(t *testing.T) {
 	albums, songs := fixture(t)
 	artists := []navidrome.Artist{{ID: "chopin", Name: "Frédéric Chopin", SortArtistName: "Chopin, Frédéric"}}
 	c := serve(t, albums, songs, artists)
-	l, err := Sync(context.Background(), c)
+	l, err := Sync(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +78,7 @@ func TestSync(t *testing.T) {
 
 func TestSyncFailsWithoutPartialLibrary(t *testing.T) {
 	albums, _ := fixture(t)
-	l, err := Sync(context.Background(), serve(t, albums, nil, nil))
+	l, err := Sync(t.Context(), serve(t, albums, nil, nil))
 	if err == nil || l != nil {
 		t.Fatalf("got library %v and error %v, want only an error", l, err)
 	}
@@ -108,7 +107,7 @@ func TestSyncRejectsInconsistentDownload(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			albums, songs := tc.change(fixture(t))
-			l, err := Sync(context.Background(), serve(t, albums, songs, nil))
+			l, err := Sync(t.Context(), serve(t, albums, songs, nil))
 			if !errors.Is(err, errInconsistent) || l != nil {
 				t.Fatalf("got library %v and error %v, want errInconsistent", l, err)
 			}
