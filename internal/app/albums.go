@@ -137,11 +137,7 @@ func matching(albums []*library.Album, text string) []*library.Album {
 	}
 	var out []*library.Album
 	for _, al := range albums {
-		names := append([]string{al.Name}, creditNames(al.Credits)...)
-		for _, cm := range al.Composers {
-			names = append(names, cm.Name)
-		}
-		if q.Matches(names...) {
+		if q.MatchesAlbum(al) {
 			out = append(out, al)
 		}
 	}

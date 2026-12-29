@@ -67,6 +67,9 @@ type Facet struct {
 	// Albums are the albums the entry appears on, sorted by name. The count
 	// shown next to the entry is len(Albums).
 	Albums []*Album
+
+	// filterText is the name as a Filter matches it.
+	filterText string
 }
 
 // Kind is a set of performer role groups, used to filter the performer list.
@@ -168,6 +171,9 @@ type Album struct {
 	Participants navidrome.Participants
 
 	sortName string
+	// filterText is the names a Filter matches: the album's, its album
+	// artists' and its composers'.
+	filterText string
 }
 
 // TrackCount returns the number of tracks.
@@ -408,6 +414,14 @@ func newAlbum(src *navidrome.Album, dt dateTags) *Album {
 		a.RecordingDate = src.Date
 		a.Recorded = yearRange(src.MinYear, src.MaxYear)
 	}
+	names := []string{a.Name}
+	for _, c := range a.Credits {
+		names = append(names, c.Name)
+	}
+	for _, c := range a.Composers {
+		names = append(names, c.Name)
+	}
+	a.filterText = foldName(strings.Join(names, " "))
 	return a
 }
 
@@ -557,7 +571,7 @@ func (s facetSet) add(id, name string, a *Album) *Facet {
 	key := cmp.Or(id, name)
 	f := s[key]
 	if f == nil {
-		f = &Facet{ID: id, Name: name, SortName: name}
+		f = &Facet{ID: id, Name: name, SortName: name, filterText: foldName(name)}
 		s[key] = f
 	}
 	if n := len(f.Albums); n == 0 || f.Albums[n-1] != a {

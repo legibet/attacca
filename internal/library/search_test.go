@@ -202,31 +202,48 @@ func BenchmarkSearch(b *testing.B) {
 }
 
 // A filter matches as Search does, each word at the start of a word of any
-// of the names given.
+// of an album's names, or of a facet's name.
 func TestFilter(t *testing.T) {
-	names := []string{"Symphony No. 9", "Antonín Dvořák", "Wiener Philharmoniker"}
-	for q, want := range map[string]bool{
-		"":                 true,
-		"  ":               true,
-		"dvorak":           true,
-		"SYM 9":            true,
-		"dvorak wiener":    true, // words may match different names
-		"phony":            false,
-		"dvorak berliner":  false,
-		"philharmoniker 9": true,
+	l := New([]navidrome.Album{{
+		ID:   "a",
+		Name: "Symphony No. 9",
+		Participants: navidrome.Participants{
+			"albumartist": {{ID: "p", Name: "Wiener Philharmoniker"}},
+			"composer":    {{ID: "c", Name: "Antonín Dvořák"}},
+		},
+	}, {
+		ID:   "b",
+		Name: "珍藏梁祝：小提琴协奏曲",
+	}}, nil, nil)
+	album, composer := l.Album("a"), l.Composers[0]
+	for _, tt := range []struct {
+		query           string
+		album, composer bool
+	}{
+		{"", true, true},
+		{"  ", true, true},
+		{"dvorak", true, true},
+		{"SYM 9", true, false},
+		{"dvorak wiener", true, false}, // words may match different names
+		{"phony", false, false},
+		{"dvorak berliner", false, false},
+		{"philharmoniker 9", true, false},
 	} {
-		if got := NewFilter(q).Matches(names...); got != want {
-			t.Errorf("%q matches %v, want %v", q, got, want)
+		f := NewFilter(tt.query)
+		if got := f.MatchesAlbum(album); got != tt.album {
+			t.Errorf("%q matches the album: %v, want %v", tt.query, got, tt.album)
+		}
+		if got := f.MatchesFacet(composer); got != tt.composer {
+			t.Errorf("%q matches the composer: %v, want %v", tt.query, got, tt.composer)
 		}
 	}
-	if !NewFilter("梁祝").Matches("珍藏梁祝：小提琴协奏曲") {
+	if !NewFilter("梁祝").MatchesAlbum(l.Album("b")) {
 		t.Error("Chinese text does not match inside a word")
 	}
 }
 
-// BenchmarkFilter narrows the real library copied ten times over by the
-// names of each album, as the album grid's filter field does as it is
-// typed in.
+// BenchmarkFilter narrows the real library copied ten times over, as the
+// album grid's filter field does as it is typed in.
 func BenchmarkFilter(b *testing.B) {
 	snap := loadReal(b)
 	var albums []*Album
@@ -239,14 +256,7 @@ func BenchmarkFilter(b *testing.B) {
 			f := NewFilter(q)
 			for b.Loop() {
 				for _, a := range albums {
-					names := []string{a.Name}
-					for _, c := range a.Credits {
-						names = append(names, c.Name)
-					}
-					for _, c := range a.Composers {
-						names = append(names, c.Name)
-					}
-					f.Matches(names...)
+					f.MatchesAlbum(a)
 				}
 			}
 		})

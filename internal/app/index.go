@@ -94,7 +94,7 @@ func newIndexPage(lib *ui.Signal[*library.Library], ix *browseIndex) indexPage {
 		shown := all
 		if kind != 0 || !q.Empty() {
 			shown = slices.DeleteFunc(slices.Clone(all), func(f *library.Facet) bool {
-				return kind != 0 && !f.Kinds.Has(kind) || !q.Matches(f.Name)
+				return kind != 0 && !f.Kinds.Has(kind) || !q.MatchesFacet(f)
 			})
 		}
 		if p.sort.Get() == indexByAlbums {

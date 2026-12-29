@@ -215,7 +215,9 @@ func (q *searchQuery) matches(name string) bool {
 func (q *searchQuery) starts(name string) bool { return strings.HasPrefix(name, q.joined) }
 
 // Filter is a query that narrows a list, as a page's filter field does,
-// with Search's matching.
+// with Search's matching. The names it matches are folded once, as the
+// library is built, since a page filters all its entries on every key
+// typed.
 type Filter struct{ q searchQuery }
 
 // NewFilter returns the filter of a query. A query without letters or
@@ -225,16 +227,12 @@ func NewFilter(query string) Filter { return Filter{newSearchQuery(query)} }
 // Empty reports whether the filter matches everything.
 func (f Filter) Empty() bool { return len(f.q.words) == 0 }
 
-// Matches reports whether every word of the query matches one of names,
-// as Search matches a name: at the start of a word, or anywhere for a word
-// in a script written without spaces.
-func (f Filter) Matches(names ...string) bool {
-	if f.Empty() {
-		return true
-	}
-	folded := foldName(strings.Join(names, " "))
-	return initials(folded)&f.q.initials == f.q.initials && f.q.matches(folded)
-}
+// MatchesAlbum reports whether every word of the query matches the name of
+// a, of one of its album artists or of one of its composers.
+func (f Filter) MatchesAlbum(a *Album) bool { return f.q.matches(a.filterText) }
+
+// MatchesFacet reports whether every word of the query matches e's name.
+func (f Filter) MatchesFacet(e *Facet) bool { return f.q.matches(e.filterText) }
 
 // initials returns a set of the first bytes of the words of a folded
 // name, each as a bit of 64, so that a name without some of the initials
