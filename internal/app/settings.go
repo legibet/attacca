@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -287,10 +288,7 @@ func (a *App) serverStatus() serverLine {
 	lib, st := a.lib.Get(), a.libState.Get()
 	switch {
 	case st.err != nil:
-		if errors.Is(st.err, navidrome.ErrUnauthorized) || errors.As(st.err, new(*url.Error)) {
-			return serverLine{loginError(st.err), true}
-		}
-		return serverLine{"Couldn’t load the library from " + where + ".", true}
+		return serverLine{cmp.Or(connectionError(st.err), "Couldn’t load the library from "+where+"."), true}
 	case lib == nil:
 		return serverLine{text: "Connected to " + where + " as " + client.User() + " · loading the library…"}
 	}
@@ -501,12 +499,18 @@ func (a *App) commitAudio(change func(*settings)) {
 
 // loginError says why a login failed, in words a listener can act on.
 func loginError(err error) string {
+	return cmp.Or(connectionError(err), "No Navidrome server answered at this address.")
+}
+
+// connectionError says what is wrong when the server refused the login or
+// was out of reach, in words a listener can act on, and "" for any other
+// error.
+func connectionError(err error) string {
 	switch {
 	case errors.Is(err, navidrome.ErrUnauthorized):
 		return "Wrong user name or password."
 	case errors.As(err, new(*url.Error)):
 		return "Can’t reach the server at this address."
-	default:
-		return "No Navidrome server answered at this address."
 	}
+	return ""
 }

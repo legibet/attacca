@@ -1,6 +1,9 @@
 package app
 
 import (
+	"errors"
+	"net/url"
+	"path/filepath"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -17,6 +20,12 @@ func init() {
 		frameScreen{"shell-loading", windowWidth, windowHeight, func(t *testing.T) (*testApp, func()) {
 			a, view := shellScreen(t)
 			a.libState.Set(libraryState{configured: true, syncing: true})
+			return a, view
+		}, nil},
+		// The first download failed.
+		frameScreen{"shell-failed", windowWidth, windowHeight, func(t *testing.T) (*testApp, func()) {
+			a, view := shellScreen(t)
+			a.libState.Set(libraryState{configured: true, err: &url.Error{Op: "Get", URL: "http://music.local", Err: errors.New("connection refused")}})
 			return a, view
 		}, nil},
 
@@ -387,5 +396,26 @@ func TestSpacePlaysAndPauses(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	if !space() {
 		t.Error("Space after Escape left the field does not play")
+	}
+}
+
+// A page whose library failed to load says why, and Try again loads it.
+func TestFailedLibraryTriesAgain(t *testing.T) {
+	s := newScanServer(t, firstScan, "Sonatas")
+	a, view := shellScreen(t)
+	a.client.Store(s.client)
+	a.libraryPath = filepath.Join(t.TempDir(), "library.cache")
+	a.libState.Set(libraryState{configured: true, err: &url.Error{Op: "Get", URL: "http://music.local", Err: errors.New("connection refused")}})
+	tt := a.tester(t, view, windowWidth, windowHeight, ui.TesterOptions{})
+	if !tt.HasText("Can’t reach the server at this address.") {
+		t.Errorf("the page does not say why: %v", tt.Texts())
+	}
+
+	if err := tt.Click("Try again"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, a)
+	if a.lib.Peek() == nil || !tt.HasText("Sonatas") {
+		t.Errorf("Try again did not show the library: %v", tt.Texts())
 	}
 }

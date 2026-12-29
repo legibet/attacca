@@ -448,7 +448,12 @@ func menuButton(m barMenu, step func() int) {
 
 // message fills a page with a short message: why it is empty.
 func message(title, detail string) {
-	ui.Column().Style(messageLook, s.Gap(space1)).Children(func() {
+	ui.Column().Style(messageLook).Children(func() { messageText(title, detail) })
+}
+
+// messageText is the text of a message.
+func messageText(title, detail string) {
+	ui.Column().Style(s.Align(s.Center), s.Gap(space1)).Children(func() {
 		typeBody.text(title).Style(s.TextColor(textSecondary))
 		if detail != "" {
 			typeSecondary.text(detail).Style(s.TextColor(textTertiary), s.TextAlign(s.Center), s.MaxWidth(messageWidth))
@@ -483,7 +488,7 @@ func (a *App) noLibrary() {
 		case st.syncing:
 			return libraryStage{stage: stageSyncing}
 		case st.err != nil:
-			return libraryStage{stage: stageFailed, err: st.err.Error()}
+			return libraryStage{stage: stageFailed, err: cmp.Or(connectionError(st.err), st.err.Error())}
 		}
 		return libraryStage{stage: stageNone}
 	}, func(st libraryStage) {
@@ -491,7 +496,7 @@ func (a *App) noLibrary() {
 		case stageNoServer:
 			// One line, and the way to set a server up.
 			ui.Column().Style(messageLook, s.Gap(space4)).Children(func() {
-				typeBody.text("No server is connected").Style(s.TextColor(textSecondary))
+				messageText("No server is connected", "")
 				secondaryButton(nil, "Open Settings").OnClick(a.openSettings)
 			})
 		case stageReading:
@@ -499,7 +504,13 @@ func (a *App) noLibrary() {
 		case stageSyncing:
 			message("Loading the library…", "")
 		case stageFailed:
-			message("Couldn’t load the library", st.err)
+			ui.Column().Style(messageLook, s.Gap(space4)).Children(func() {
+				messageText("Couldn’t load the library", st.err)
+				ui.Row().Style(s.Gap(space2)).Children(func() {
+					secondaryButton(nil, "Try again").OnClick(a.startLibrary)
+					secondaryButton(nil, "Open Settings").OnClick(a.openSettings)
+				})
+			})
 		default:
 			message("No library", "")
 		}

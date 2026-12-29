@@ -34,6 +34,12 @@ A cross-album works view is deferred because it relies on exact work-name matchi
 - The sidebar edge drags between 180 and 320 DIPs (double-click resets to 216, persisted in `settings.json`). In narrow windows the sidebar yields so the page keeps its minimum working width.
 - The current album cover can move between the player bar and the bottom of the sidebar via a hover button on the cover (persisted in `settings.json`).
 
+### Loading the library
+
+- The library refreshes by itself (see `docs/architecture.md`), so there is no refresh or rescan command.
+- When no library can be shown because loading failed, the page says why and offers **Try again** and **Open Settings**.
+- When a refresh fails while a library is shown, the library stays and only the Settings window reports the failure: a server that is briefly out of reach should not interrupt listening, and a later check tries again.
+
 ### Home
 
 - Three album-only rows: **Recently played**, **Recently added**, and **Explore**. Rows show as many cards as fit without horizontal scrolling.
