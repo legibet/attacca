@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -101,7 +100,7 @@ func TestFetchImageRejectsOversize(t *testing.T) {
 		_, _ = w.Write(make([]byte, coverMaxBytes+1))
 	}))
 	defer srv.Close()
-	if _, err := fetchImage(context.Background(), srv.URL); err == nil {
+	if _, err := fetchImage(t.Context(), srv.URL); err == nil {
 		t.Error("a cover over the limit was fetched")
 	}
 }
@@ -118,7 +117,7 @@ func TestFetchImageTellsPermanentFailures(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no", status)
 		}))
-		_, err := fetchImage(context.Background(), srv.URL)
+		_, err := fetchImage(t.Context(), srv.URL)
 		srv.Close()
 		if err == nil || errors.Is(err, errCoverPermanent) != permanent {
 			t.Errorf("HTTP %d: error %v, want permanent %v", status, err, permanent)

@@ -506,10 +506,10 @@ func loginError(err error) string {
 // was out of reach, in words a listener can act on, and "" for any other
 // error.
 func connectionError(err error) string {
-	switch {
-	case errors.Is(err, navidrome.ErrUnauthorized):
+	if errors.Is(err, navidrome.ErrUnauthorized) {
 		return "Wrong user name or password."
-	case errors.As(err, new(*url.Error)):
+	}
+	if _, ok := errors.AsType[*url.Error](err); ok {
 		return "Can’t reach the server at this address."
 	}
 	return ""
