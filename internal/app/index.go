@@ -559,11 +559,7 @@ func (a *App) indexEntry(ix int, it indexItem, l *indexLayout) ui.Element {
 		return typeIndexName.text(str).Style(indexNameLook, s.DecorationColor(line.Get))
 	}
 	path := entryPath(ix, it.key)
-	b := ui.ButtonBase()
-	if it.gap {
-		b.Style(indexGapLook)
-	}
-	return b.Label(strings.TrimSpace(it.first + " " + it.rest)).Style(indexEntryLook).
+	return ui.ButtonBase().Label(strings.TrimSpace(it.first + " " + it.rest)).Style(indexEntryLook).
 		OnHover(func(in bool) {
 			if in {
 				line.Set(textPrimary)

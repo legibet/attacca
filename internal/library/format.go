@@ -53,9 +53,6 @@ func summarizeFormats(formats []Format) string {
 		minDepth, maxDepth = min(minDepth, f.BitDepth), max(maxDepth, f.BitDepth)
 	}
 	if minRate == maxRate && minDepth == maxDepth {
-		if maxDepth > 0 {
-			first.BitRate = 0 // varies by track; not part of a lossless summary
-		}
 		return first.String()
 	}
 	parts := []string{first.Codec}
