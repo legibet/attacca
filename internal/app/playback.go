@@ -37,7 +37,6 @@ type playback struct {
 	// playing is whether the views show the player as playing (setState).
 	playing *ui.Signal[bool]
 
-	status  *ui.Memo[player.Status]
 	current *ui.Memo[player.Entry]
 	// track is the library's track of the current entry, nil when the
 	// queue is empty or the library does not have it.
@@ -62,7 +61,6 @@ func newPlayback(lib *ui.Signal[*library.Library]) playback {
 		state:   ui.NewSignalFunc[player.State](player.State{}, nil),
 		playing: ui.NewSignal(false),
 	}
-	p.status = ui.NewMemo(func() player.Status { return p.state.Get().Status })
 	p.current = ui.NewMemo(func() player.Entry { return p.state.Get().Current })
 	p.track = ui.NewMemo(func() *library.Track {
 		l, cur := lib.Get(), p.current.Get()
