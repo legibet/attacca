@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -139,14 +140,23 @@ func (l *Library) Save(path string) error {
 		enc.Encode(cacheHeader{Version: cacheVersion, ServerURL: l.ServerURL, User: l.User}),
 		enc.Encode(cacheBody{Albums: l.srcAlbums, Songs: l.srcSongs, Artists: l.srcArtists}),
 		w.Flush(),
-		f.Close(),
 	)
+	if err == nil {
+		err = f.Sync()
+	}
+	err = errors.Join(err, f.Close())
 	if err == nil {
 		err = os.Rename(f.Name(), path)
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())
 		return fmt.Errorf("library: save cache: %w", err)
+	}
+	if runtime.GOOS != "windows" {
+		if d, err := os.Open(filepath.Dir(path)); err == nil {
+			_ = d.Sync()
+			_ = d.Close()
+		}
 	}
 	return nil
 }

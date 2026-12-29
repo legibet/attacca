@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"log"
 	"math/rand/v2"
 	"net/url"
 	"slices"
@@ -358,9 +357,7 @@ func (a *App) coverSizeMenu() barMenu {
 			current := coverSize(a.settings.current.Peek().CoverSize)
 			for i, cs := range coverSizes {
 				m.Item(cs.label).Checked(i == current).OnClick(func() {
-					if err := a.saveSettings(func(st *settings) { st.CoverSize = cs.saved }); err != nil {
-						log.Printf("attacca: save settings: %v", err)
-					}
+					a.saveSettings(func(st *settings) { st.CoverSize = cs.saved })
 				})
 			}
 		},

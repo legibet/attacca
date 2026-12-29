@@ -58,6 +58,7 @@ func newSettingsTestApp(t *testing.T) (*testApp, fakeSecrets) {
 	a.settings.secrets = secrets
 	a.sessionPath = filepath.Join(dir, "session.json")
 	a.libraryPath = filepath.Join(dir, "library.cache")
+	t.Cleanup(a.writer.flush)
 	return a, secrets
 }
 
@@ -108,6 +109,8 @@ func TestConnectSwitchesServer(t *testing.T) {
 	next := fakeServer(t, false, "New A", "New B", "New C")
 
 	connectWith(t, a, next.ServerURL(), "listener", "secret")
+	a.writer.flush()
+	a.drain()
 	if f := a.settings.failure.Peek(); f != "" {
 		t.Fatalf("Connect failed: %s", f)
 	}
@@ -311,6 +314,7 @@ func TestEnvironmentNotSaved(t *testing.T) {
 	if err := tt.Click(matchRateLabel); err != nil {
 		t.Fatal(err)
 	}
+	a.writer.flush()
 	var saved settings
 	if data, err := os.ReadFile(a.settings.path); err != nil || json.Unmarshal(data, &saved) != nil {
 		t.Fatalf("no settings file: %v", err)

@@ -103,12 +103,17 @@ type App struct {
 	// sessionPath is the file that keeps the session, "" for none, and
 	// session is where saving it stands (playback.go). restoring is the
 	// queue the restored session comes back with; saveTimer is the save
-	// waiting, due at saveAt.
+	// waiting, due at saveAt. sessionGen bumps on server switch and quit
+	// so an in-flight restore read is ignored.
 	sessionPath string
 	session     sessionStage
+	sessionGen  uint64
 	restoring   []player.EntryID
 	saveTimer   *time.Timer
 	saveAt      time.Time
+	// writer serializes background writes and removals for settings.json
+	// and session.json (persist.go).
+	writer *fileWriter
 
 	// The panels over or beside the pages.
 	queue      queuePanel
@@ -149,6 +154,7 @@ func newApp(fetch fetchFunc, coverDir string) *App {
 		info:         infoState{open: ui.NewSignal(false), target: ui.NewSignal(infoTarget{})},
 		filterFocus:  ui.NewSignal(0),
 		reveal:       ui.NewSignal(""),
+		writer:       newFileWriter(),
 	}
 	a.albums = newAlbumsPage(a.lib)
 	a.home = newHomePage(a.lib, a.playsRev)

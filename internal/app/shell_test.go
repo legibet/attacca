@@ -263,6 +263,7 @@ func TestSidebarEdgeDrags(t *testing.T) {
 		}
 	}
 
+	a.writer.flush()
 	b := newTestApp(t)
 	b.settings.path, b.settings.secrets = a.settings.path, fakeSecrets{}
 	b.loadSettings()

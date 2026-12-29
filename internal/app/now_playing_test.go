@@ -414,6 +414,7 @@ func TestSidebarCoverIsKept(t *testing.T) {
 		t.Fatal("the cover is not in the sidebar")
 	}
 	a.setSidebarWidth(sidebarMinWidth)
+	a.writer.flush()
 
 	b := newTestApp(t)
 	b.settings.path, b.settings.secrets = a.settings.path, secrets

@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/jpeg"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -849,5 +850,97 @@ func TestCoverFadesInOnlyFromTheServer(t *testing.T) {
 	}
 	if a, _, tt := mount(); fades(a, tt) {
 		t.Error("a cover from the disk cache faded in")
+	}
+}
+
+// pruneDir preserves active .tmp-* files even when the cache exceeds its byte
+// limit, removes orphaned .tmp-* files older than coverTempMaxAge, and still
+// evicts the least recently used cached covers down to limit.
+func TestPruneDirPreservesActiveTempFile(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+
+	writeFile := func(name string, size int, mod time.Time) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	oldCache := writeFile("old-cover", 100, now.Add(-10*time.Minute))
+	newCache := writeFile("new-cover", 100, now.Add(-time.Minute))
+	activeTmp := writeFile(".tmp-inflight-12345", 200, now)
+	staleTmp := writeFile(".tmp-stale-99999", 200, now.Add(-2*coverTempMaxAge))
+
+	pruneDir(dir, 120)
+
+	if _, err := os.Stat(activeTmp); err != nil {
+		t.Errorf("active temp file was removed: %v", err)
+	}
+	if _, err := os.Stat(staleTmp); !os.IsNotExist(err) {
+		t.Errorf("stale temp file was not removed: %v", err)
+	}
+	if _, err := os.Stat(oldCache); !os.IsNotExist(err) {
+		t.Errorf("least recently used cover was not pruned: %v", err)
+	}
+	if _, err := os.Stat(newCache); err != nil {
+		t.Errorf("most recently used cover within limit was removed: %v", err)
+	}
+}
+
+// coverCache re-prunes the disk cache during a session once newly cached
+// covers push disk usage past diskLimit.
+func TestCoverCacheReprunesDuringSession(t *testing.T) {
+	dir := t.TempDir()
+	cv := newCoverCache(loadFile, dir, func(func()) {})
+	// Wait for the startup prune on the empty directory to finish before
+	// configuring a small limit for the session.
+	waitFor(t, func() bool {
+		cv.mu.Lock()
+		defer cv.mu.Unlock()
+		return !cv.pruning
+	})
+
+	sample, err := os.ReadFile(testCover("small.jpg").ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := int64(2 * len(sample))
+	cv.mu.Lock()
+	cv.diskLimit = limit
+	cv.mu.Unlock()
+
+	for i := range 6 {
+		if _, served, err := cv.bytes(coverOf("small.jpg", i), 512); err != nil || !served {
+			t.Fatalf("cover %d: served=%v err=%v", i, served, err)
+		}
+	}
+
+	dirSize := func() int64 {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return -1
+		}
+		var total int64
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return total
+	}
+	waitFor(t, func() bool {
+		cv.mu.Lock()
+		pruning := cv.pruning
+		cv.mu.Unlock()
+		return !pruning && dirSize() <= limit
+	})
+	if got := dirSize(); got == 0 || got > limit {
+		t.Errorf("cover cache dir size = %d bytes, want in (0, %d]", got, limit)
 	}
 }

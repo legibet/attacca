@@ -22,11 +22,13 @@ func TestSessionRoundTripDropsMissingTracks(t *testing.T) {
 	a := newTestApp(t)
 	a.sessionPath = path
 	a.setLibrary(library.New(albums, songs, nil))
+	a.waitDrained(t, func() bool { return a.session == sessionLive })
 	a.player.Add([]string{"soal000", "soal001", "soal002"})
 	a.player.Seek(20 * time.Second)
 	a.player.SetVolume(40)
 	a.waitState(t, func(s player.State) bool { return s.Volume == 40 })
 	a.saveSession()
+	a.writer.flush()
 
 	b := newTestApp(t)
 	b.sessionPath = path
@@ -101,9 +103,11 @@ func TestSessionNotSavedWhileRestoring(t *testing.T) {
 	a := newTestApp(t)
 	a.sessionPath = path
 	a.setLibrary(library.New(albums, songs, nil))
+	a.waitDrained(t, func() bool { return a.session == sessionLive })
 	a.player.Add([]string{"soal000", "soal001"})
 	a.flush(t)
 	a.saveSession()
+	a.writer.flush()
 	saved, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -113,11 +117,13 @@ func TestSessionNotSavedWhileRestoring(t *testing.T) {
 	b.sessionPath = path
 	b.setLibrary(library.New(albums[1:], songs[1:], nil))
 	b.saveSession()
+	b.writer.flush()
 	if data, _ := os.ReadFile(path); string(data) != string(saved) {
 		t.Fatalf("saved before the session was restored: %s", data)
 	}
 	b.waitState(t, func(s player.State) bool { return len(s.Rows) == 1 })
 	b.saveSession()
+	b.writer.flush()
 	if got := savedTracks(t, path); !slices.Equal(got, []string{"soal001"}) {
 		t.Errorf("once restored, saved %v", got)
 	}
@@ -130,6 +136,7 @@ func TestNoSaveAfterQuit(t *testing.T) {
 	a := newTestApp(t)
 	a.sessionPath = path
 	a.setLibrary(fakeLibrary(2))
+	a.waitDrained(t, func() bool { return a.session == sessionLive })
 	a.player.Add([]string{"soal000"})
 	a.flush(t)
 
@@ -176,9 +183,11 @@ func TestLibraryDuringRestoreDropsMissingTracks(t *testing.T) {
 	a := newTestApp(t)
 	a.sessionPath = path
 	a.setLibrary(library.New(albums, songs, nil))
+	a.waitDrained(t, func() bool { return a.session == sessionLive })
 	a.player.Add([]string{"soal000", "soal001", "soal002"})
 	a.flush(t)
 	a.saveSession()
+	a.writer.flush()
 
 	b := newTestApp(t)
 	b.sessionPath = path

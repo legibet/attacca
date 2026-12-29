@@ -52,6 +52,7 @@ func newTestApp(t *testing.T) *testApp {
 		Client: &http.Client{Transport: refuseStreams{}},
 	})
 	t.Cleanup(ta.player.Close)
+	t.Cleanup(ta.writer.flush)
 	return ta
 }
 

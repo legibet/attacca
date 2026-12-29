@@ -1,8 +1,6 @@
 package app
 
 import (
-	"log"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -133,7 +131,5 @@ func (a *App) sidebarEdge(width *ui.Memo[float32]) {
 
 // setSidebarWidth makes the sidebar w wide and saves the width.
 func (a *App) setSidebarWidth(w float32) {
-	if err := a.saveSettings(func(st *settings) { st.SidebarWidth = w }); err != nil {
-		log.Printf("attacca: save settings: %v", err)
-	}
+	a.saveSettings(func(st *settings) { st.SidebarWidth = w })
 }

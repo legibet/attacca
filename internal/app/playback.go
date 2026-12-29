@@ -197,6 +197,8 @@ type sessionStage uint8
 const (
 	// sessionUnread: the saved session waits for the first library.
 	sessionUnread sessionStage = iota
+	// sessionReading: the saved session is being read off the main thread.
+	sessionReading
 	// sessionRestoring: the player has been given the saved session, and
 	// its restored state has yet to come back. Saving now would write the
 	// empty queue over it.
@@ -237,23 +239,25 @@ func (a *App) saveSessionIn(d time.Duration) {
 	a.saveTimer, a.saveAt = timer, at
 }
 
-// saveSession writes the player's session to the session file, once it
-// has been restored and until the app quits. Main thread.
+// saveSession enqueues writing the player's session to the session file,
+// once it has been restored and until the app quits. Main thread.
 func (a *App) saveSession() {
 	if a.sessionPath == "" || a.session != sessionLive {
 		return
 	}
 	data, err := json.Marshal(a.player.Session())
-	if err == nil {
-		err = writeFileAtomic(a.sessionPath, data)
-	}
 	if err != nil {
 		log.Printf("attacca: save session: %v", err)
+		return
 	}
+	a.writer.write(a.sessionPath, data, func(err error) {
+		log.Printf("attacca: save session: %v", err)
+	})
 }
 
-// endSession saves the session a last time as the app quits. No save
-// waiting runs after it. Main thread.
+// endSession saves the session a last time as the app quits and waits for
+// pending settings and session writes to finish. No save waiting runs after
+// it. Main thread.
 func (a *App) endSession() {
 	if a.saveTimer != nil {
 		a.saveTimer.Stop()
@@ -261,24 +265,49 @@ func (a *App) endSession() {
 	}
 	a.saveSession()
 	a.session = sessionEnded
+	a.sessionGen++
+	a.writer.flush()
 }
 
-// restoreSession gives the player the saved session, paused, without the
-// entries whose tracks have left the library. Saving starts once the
-// player's state shows the restored queue. Main thread.
+// restoreSession reads the saved session off the main thread and hands it
+// to the player paused, without the entries whose tracks have left the
+// library. Saving starts once the player's state shows the restored queue.
+// Main thread.
 func (a *App) restoreSession() {
-	a.session = sessionLive
 	if a.sessionPath == "" {
+		a.session = sessionLive
 		return
 	}
-	data, err := os.ReadFile(a.sessionPath)
-	if errors.Is(err, os.ErrNotExist) {
+	a.session = sessionReading
+	path, gen := a.sessionPath, a.sessionGen
+	go func() {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			a.post(func() {
+				if a.session == sessionReading && a.sessionGen == gen {
+					a.session = sessionLive
+				}
+			})
+			return
+		}
+		var s player.Session
+		if err == nil {
+			err = json.Unmarshal(data, &s)
+		}
+		a.post(func() {
+			a.applyRestoredSession(gen, s, err)
+		})
+	}()
+}
+
+// applyRestoredSession applies a saved session decoded off the main thread,
+// ignoring stale results if the server changed or the app quit meanwhile.
+// Main thread.
+func (a *App) applyRestoredSession(gen uint64, s player.Session, err error) {
+	if a.session != sessionReading || a.sessionGen != gen || a.lib.Peek() == nil {
 		return
 	}
-	var s player.Session
-	if err == nil {
-		err = json.Unmarshal(data, &s)
-	}
+	a.session = sessionLive
 	if err == nil {
 		err = a.player.Restore(s)
 	}

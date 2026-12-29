@@ -17,6 +17,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -71,20 +72,23 @@ var errCoverPermanent = errors.New("permanent failure")
 // unless it failed less than the first delay ago. A failed cover no view
 // asks for is forgotten.
 type coverCache struct {
-	fetch fetchFunc
-	dir   string          // the disk cache, or "" for none
-	post  func(func())    // runs a function on the main thread
-	limit int             // bytes of bitmaps kept in memory besides those asked for or shown
-	retry []time.Duration // delays before trying a failed cover again
-	quiet time.Duration   // with no cover asked for or loading, before the heap goes back to the system
+	fetch     fetchFunc
+	dir       string          // the disk cache, or "" for none
+	post      func(func())    // runs a function on the main thread
+	limit     int             // bytes of bitmaps kept in memory besides those asked for or shown
+	diskLimit int64           // bytes of the disk cache kept across pruning
+	retry     []time.Duration // delays before trying a failed cover again
+	quiet     time.Duration   // with no cover asked for or loading, before the heap goes back to the system
 
-	mu       sync.Mutex
-	covers   map[library.Cover]*coverCopies
-	ready    list.List     // of ready *coverEntry, most recently shown first
-	queue    []*coverEntry // waiting for a fetch slot, newest last
-	starting bool          // the queue starts once the handler asking is over
-	running  int
-	idle     *time.Timer // gives the heap back once the cache has been quiet, nil before any activity
+	mu          sync.Mutex
+	covers      map[library.Cover]*coverCopies
+	ready       list.List     // of ready *coverEntry, most recently shown first
+	queue       []*coverEntry // waiting for a fetch slot, newest last
+	starting    bool          // the queue starts once the handler asking is over
+	running     int
+	idle        *time.Timer // gives the heap back once the cache has been quiet, nil before any activity
+	diskWritten int64       // bytes written to the disk cache since the last prune began
+	pruning     bool        // a pruneDir goroutine is currently running
 }
 
 // Limits of the cover pipeline.
@@ -99,22 +103,28 @@ const (
 	// whatever the window's size: about a screen of grid covers.
 	coverMemoryLimit = 32 << 20
 	coverDiskLimit   = 512 << 20 // bytes of the disk cache
+	// coverTempMaxAge is how old a .tmp-* file in the cover cache must be
+	// before pruneDir treats it as an orphan from a crashed process.
+	coverTempMaxAge = time.Hour
 )
 
 // newCoverCache returns covers fetched with fetch and cached in dir, which may
 // be empty for no disk cache. post runs a function on the main thread.
 func newCoverCache(fetch fetchFunc, dir string, post func(func())) *coverCache {
 	cv := &coverCache{
-		fetch:  fetch,
-		dir:    dir,
-		post:   post,
-		limit:  coverMemoryLimit,
-		retry:  []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second},
-		quiet:  10 * time.Second,
-		covers: map[library.Cover]*coverCopies{},
+		fetch:     fetch,
+		dir:       dir,
+		post:      post,
+		limit:     coverMemoryLimit,
+		diskLimit: coverDiskLimit,
+		retry:     []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second},
+		quiet:     10 * time.Second,
+		covers:    map[library.Cover]*coverCopies{},
 	}
 	if dir != "" {
-		go pruneDir(dir, coverDiskLimit)
+		cv.mu.Lock()
+		cv.startPruneLocked()
+		cv.mu.Unlock()
 	}
 	return cv
 }
@@ -451,9 +461,44 @@ func (cv *coverCache) bytes(cover library.Cover, size int) (data []byte, served 
 		return nil, false, err
 	}
 	if path != "" {
-		_ = writeFileAtomic(path, data) // a cover not cached is fetched again
+		if writeFileAtomic(path, data) == nil { // a cover not cached is fetched again
+			cv.noteDiskWrite(int64(len(data)))
+		}
 	}
 	return data, true, nil
+}
+
+// noteDiskWrite tracks bytes written to the cover disk cache and triggers a
+// background prune once enough bytes have been written to risk exceeding
+// diskLimit.
+func (cv *coverCache) noteDiskWrite(n int64) {
+	cv.mu.Lock()
+	defer cv.mu.Unlock()
+	if cv.dir == "" || cv.diskLimit <= 0 {
+		return
+	}
+	cv.diskWritten += n
+	if !cv.pruning && cv.diskWritten >= max(cv.diskLimit/8, 1) {
+		cv.startPruneLocked()
+	}
+}
+
+func (cv *coverCache) startPruneLocked() {
+	if cv.pruning || cv.dir == "" || cv.diskLimit <= 0 {
+		return
+	}
+	cv.pruning = true
+	cv.diskWritten = 0
+	dir, limit := cv.dir, cv.diskLimit
+	go func() {
+		pruneDir(dir, limit)
+		cv.mu.Lock()
+		cv.pruning = false
+		if cv.diskLimit > 0 && cv.diskWritten >= max(cv.diskLimit/8, 1) {
+			cv.startPruneLocked()
+		}
+		cv.mu.Unlock()
+	}()
 }
 
 // cachePath returns the file of the disk cache that keeps the bytes of a
@@ -510,7 +555,8 @@ func writeFileAtomic(path string, data []byte) error {
 }
 
 // pruneDir deletes the least recently used files of dir until the rest
-// take at most limit bytes.
+// take at most limit bytes. Active .tmp-* files are skipped; orphaned ones
+// older than coverTempMaxAge are removed.
 func pruneDir(dir string, limit int64) {
 	type file struct {
 		path string
@@ -523,10 +569,18 @@ func pruneDir(dir string, limit int64) {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		if info, err := d.Info(); err == nil {
-			files = append(files, file{path, info.Size(), info.ModTime()})
-			total += info.Size()
+		info, err := d.Info()
+		if err != nil {
+			return nil
 		}
+		if strings.HasPrefix(d.Name(), ".tmp-") {
+			if time.Since(info.ModTime()) > coverTempMaxAge {
+				_ = os.Remove(path)
+			}
+			return nil
+		}
+		files = append(files, file{path, info.Size(), info.ModTime()})
+		total += info.Size()
 		return nil
 	})
 	slices.SortFunc(files, func(a, b file) int { return a.used.Compare(b.used) })
