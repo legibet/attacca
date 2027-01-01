@@ -41,7 +41,7 @@ type playback struct {
 	// track is the library's track of the current entry, nil when the
 	// queue is empty or the library does not have it.
 	track *ui.Memo[*library.Track]
-	rows  *ui.Memo[[]player.Row]
+	rows  *ui.Memo[[]player.Entry]
 	// anchor is where the position stood, and when: the position shown
 	// at a time is computed from it (player.State.PositionAt).
 	anchor   *ui.Memo[player.Anchor]
@@ -69,7 +69,7 @@ func newPlayback(lib *ui.Signal[*library.Library]) playback {
 		}
 		return l.Track(cur.TrackID)
 	})
-	p.rows = ui.NewMemoFunc(func() []player.Row { return p.state.Get().Rows }, slices.Equal)
+	p.rows = ui.NewMemoFunc(func() []player.Entry { return p.state.Get().Rows }, slices.Equal)
 	p.anchor = ui.NewMemo(func() player.Anchor { return p.state.Get().Anchor })
 	p.volume = ui.NewMemo(func() int { return p.state.Get().Volume })
 	p.muted = ui.NewMemo(func() bool { return p.state.Get().Muted })
@@ -127,10 +127,10 @@ func (a *App) setState(s player.State) {
 	if a.sys != nil {
 		a.sys.update(s)
 	}
-	if a.session == sessionRestoring && slices.EqualFunc(s.Rows, a.restoring, func(r player.Row, id player.EntryID) bool { return r.ID == id }) {
+	if a.session == sessionRestoring && slices.EqualFunc(s.Rows, a.restoring, func(e player.Entry, id player.EntryID) bool { return e.ID == id }) {
 		// A library shown since the restore began may lack some of its
 		// tracks: they go before the session is saved again.
-		a.removeMissing(entriesOf(s.Rows))
+		a.removeMissing(s.Rows)
 		a.session, a.restoring = sessionLive, nil
 	}
 	a.saveSessionIn(sessionSaveDelay)

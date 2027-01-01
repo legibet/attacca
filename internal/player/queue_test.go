@@ -31,13 +31,14 @@ func queueOf(tracks, current string) *player.Queue {
 // the current entry. For example "a [b] x* c | x c".
 func state(q *player.Queue) string {
 	var b strings.Builder
+	cur, _ := q.Current()
 	upNext := q.Snapshot().UpNext
 	for i, r := range q.Rows() {
 		if i > 0 {
 			b.WriteByte(' ')
 		}
 		switch {
-		case r.Current:
+		case r.ID == cur.ID:
 			fmt.Fprintf(&b, "[%s]", r.TrackID)
 		case slices.Contains(upNext, r.ID):
 			fmt.Fprintf(&b, "%s*", r.TrackID)
@@ -675,15 +676,15 @@ func checkInvariants(q *player.Queue, fail func(string, ...any)) {
 		}
 		ids[r.ID] = true
 		display = append(display, r.ID)
-		if r.Current {
+		if ok && r.ID == cur.ID {
 			currents++
-			if r.Entry != cur {
-				fail("row marked current is %v, Current is %v", r.Entry, cur)
+			if r != cur {
+				fail("row matching current ID is %v, Current is %v", r, cur)
 			}
 		}
 	}
 	if ok && currents != 1 {
-		fail("%d rows marked current", currents)
+		fail("%d rows match current entry %v", currents, cur)
 	}
 
 	// The play order is the displayed order without shuffle, and a

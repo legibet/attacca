@@ -199,16 +199,7 @@ func (a *App) setLibrary(lib *library.Library) {
 		a.restoreSession()
 		return
 	}
-	a.removeMissing(entriesOf(a.play.state.Peek().Rows))
-}
-
-// entriesOf returns the entries of rows.
-func entriesOf(rows []player.Row) []player.Entry {
-	entries := make([]player.Entry, len(rows))
-	for i, r := range rows {
-		entries[i] = r.Entry
-	}
-	return entries
+	a.removeMissing(a.play.state.Peek().Rows)
 }
 
 // Run shows Attacca's window and runs the app until it quits.
