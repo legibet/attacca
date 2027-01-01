@@ -2,7 +2,6 @@ package library
 
 import (
 	"cmp"
-	"math/rand/v2"
 	"slices"
 )
 
@@ -32,11 +31,6 @@ func SortByRecentlyPlayed(albums []*Album) {
 	slices.SortStableFunc(albums, func(x, y *Album) int {
 		return cmp.Or(y.LastPlayed.Compare(x.LastPlayed), byName(x, y))
 	})
-}
-
-// Shuffle puts albums in random order.
-func Shuffle(albums []*Album) {
-	rand.Shuffle(len(albums), func(i, j int) { albums[i], albums[j] = albums[j], albums[i] })
 }
 
 func byName(x, y *Album) int {
