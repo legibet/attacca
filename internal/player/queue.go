@@ -350,17 +350,11 @@ func (q *Queue) Clear() {
 	q.Replace(nil, 0)
 }
 
-// Row is an entry in the displayed order.
-type Row struct {
-	Entry
-	Current bool // the current entry
-}
-
 // Rows returns the entries in displayed order.
-func (q *Queue) Rows() []Row {
-	rows := make([]Row, len(q.display))
+func (q *Queue) Rows() []Entry {
+	rows := make([]Entry, len(q.display))
 	for i, id := range q.display {
-		rows[i] = Row{Entry: q.entry(id), Current: id == q.current}
+		rows[i] = q.entry(id)
 	}
 	return rows
 }
@@ -379,12 +373,8 @@ type Snapshot struct {
 
 // Snapshot returns the state of the queue. It shares no memory with the queue.
 func (q *Queue) Snapshot() Snapshot {
-	entries := make([]Entry, len(q.display))
-	for i, id := range q.display {
-		entries[i] = q.entry(id)
-	}
 	return Snapshot{
-		Entries:   entries,
+		Entries:   q.Rows(),
 		PlayOrder: slices.Clone(q.shuffled),
 		Current:   q.current,
 		UpNext:    slices.Clone(q.upNext),

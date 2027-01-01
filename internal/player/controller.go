@@ -92,7 +92,7 @@ type State struct {
 	// Current is the queue's current entry; its ID is zero when the queue is
 	// empty.
 	Current  Entry
-	Rows     []Row // the queue in displayed order
+	Rows     []Entry // the queue in displayed order
 	Anchor   Anchor
 	Duration time.Duration // zero when unknown
 	// Output is the sample rate the device plays the current track at, zero

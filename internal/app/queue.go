@@ -50,7 +50,7 @@ type queueItem struct {
 }
 
 // queueItems lays out rows as items, the tracks taken from lib.
-func queueItems(lib *library.Library, rows []player.Row) []queueItem {
+func queueItems(lib *library.Library, rows []player.Entry) []queueItem {
 	if lib == nil {
 		return nil // the queue is restored with the first library
 	}

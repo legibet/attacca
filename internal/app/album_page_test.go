@@ -208,10 +208,10 @@ func queueState(tracks []*library.Track, i int) player.State {
 		Volume:   70,
 	}
 	for j, t := range tracks {
-		row := player.Row{ID: player.EntryID(j + 1), TrackID: t.ID, Current: j == i}
-		s.Rows = append(s.Rows, row)
-		if row.Current {
-			s.Current = row.Entry
+		e := player.Entry{ID: player.EntryID(j + 1), TrackID: t.ID}
+		s.Rows = append(s.Rows, e)
+		if j == i {
+			s.Current = e
 		}
 	}
 	return s
